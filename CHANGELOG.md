@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+New: browser version (static files that any web server can host)
+- The same program in a browser tab: choose the Signal backup folder (or drop it), recovery key, chat exports (ZIP or folders), download the
+  finished backup as a ZIP or - in Chrome/Edge - write it into a folder. Nothing is uploaded (`connect-src 'none'`), nothing is stored.
+- `npm run build:web` builds `dist-web/` (page, worker, `_headers`, `BUILD-HASHES.txt`).
+- Voice messages stay Ogg/Opus in the browser (no ffmpeg); libsignal's validator is replaced by re-checking every new attachment.
+- Verified in Chromium only: end-to-end runs with invented and with real test data; the output was validated by libsignal and had the same
+  content (texts, times, directions, authors) as the desktop version; saving into a folder and as a ZIP gave identical files.
+
+Internal changes
+- The program no longer needs libsignal to derive keys or read/write a backup (own HKDF, checked to give the same keys); libsignal is used for validation only (`src/validate.js`).
+- `src/api.js` holds all calls of the interface (shared by the local server and the browser version).
+
+Fixes
+- After unlocking a password-protected export the card wrongly said "Same chat as <itself>" (the export was compared with itself).
+
 ## 0.4.0
 
 New: Telegram

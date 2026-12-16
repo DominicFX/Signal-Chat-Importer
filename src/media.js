@@ -180,6 +180,8 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       const m4a = transcodeToM4a(plain, { scratchDir });
       if (m4a) { plain = m4a; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
       else if (!warnedVoice) { warnedVoice = true; warnings.push('Voice messages could not be converted to AAC (ffmpeg missing) - they stay Ogg/Opus and may not play on iOS.'); }
+    } else if (voice && !convertVoice && info.type === 'audio/ogg' && !warnedVoice) {
+      warnedVoice = true; warnings.push('Voice messages are not converted to AAC - they stay Ogg/Opus and may not play on iOS.');
     }
     const { name, blob, localKey, plainHash } = encryptBlob(plain);
     blobs.push({ name, blob });

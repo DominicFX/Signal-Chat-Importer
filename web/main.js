@@ -1,0 +1,128 @@
+// Page side of the browser version. The desktop user interface (ui/) talks to a local server with `fetch('/api/...')`.
+// In the browser there is no server: this file answers those same calls by sending them to the worker (web/worker.js),
+// and it adds what only a page can do: choose files and folders, read dropped folders, and save the result.
+//
+// Nothing is sent over the network. The page's Content-Security-Policy forbids any connection (connect-src 'none').
+const worker = new Worker('worker.js');
+const waiting = new Map();
+let nextId = 1;
+let onProgress = null;
+let onLocked = null;
+let readyResolve; const ready = new Promise((r) => { readyResolve = r; });
+
+worker.onmessage = ({ data }) => {
+  if (data.event === 'ready') return readyResolve();
+  if (data.event === 'progress') return onProgress?.(data.done, data.total);
+  if (data.event === 'locked') return onLocked?.();
+  const w = waiting.get(data.id); if (!w) return;
+  waiting.delete(data.id);
+  data.ok ? w.resolve(data.result) : w.reject(Object.assign(new Error(data.error.error), data.error));
+};
+worker.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error(e.message || 'The worker stopped.')); waiting.clear(); };
+
+const call = async (op, args = {}) => { await ready; return new Promise((resolve, reject) => { const id = nextId++; waiting.set(id, { resolve, reject }); worker.postMessage({ id, op, ...args }); }); };
+
+const reply = (status, obj) => new Response(typeof obj === 'string' ? obj : JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
+const fail = (e) => reply(e?.notFound ? 404 : 400, { error: e?.message ?? String(e), code: e?.code, params: e?.params });
+
+// ---------- choosing files and folders ----------
+// The inputs exist from the start and are clicked synchronously from the user's click: browsers only allow it there.
+function makeInput(attrs) {
+  const i = document.createElement('input'); i.type = 'file'; i.hidden = true;
+  for (const [k, v] of Object.entries(attrs)) i.setAttribute(k, v);
+  document.body.append(i); return i;
+}
+const inputs = {};
+document.addEventListener('DOMContentLoaded', () => {
+  inputs.folder = makeInput({ webkitdirectory: '', multiple: '' });
+  inputs.zips = makeInput({ accept: '.zip,application/zip', multiple: '' });
+});
+/** Opens a chooser and resolves with the chosen files ([] when cancelled). Call it synchronously from a click. */
+function choose(input) {
+  return new Promise((resolve) => {
+    input.value = '';
+    input.onchange = () => resolve([...input.files]);
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+const relOf = (f) => f.webkitRelativePath || f.name;
+
+/** Reads a dropped folder (a FileSystemEntry) into [{ path, file }]. */
+async function readEntry(entry) {
+  const out = [];
+  const walk = async (e) => {
+    if (e.isFile) { const file = await new Promise((res, rej) => e.file(res, rej)); out.push({ path: e.fullPath.replace(/^\//, ''), file }); return; }
+    const reader = e.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const k of batch) await walk(k);
+    }
+  };
+  await walk(entry);
+  return out;
+}
+
+const label = (path, n) => ({ path, label: { name: path.split('/').pop(), files: n } });
+
+async function mountFolder(kind, files) {
+  if (!files.length) return { path: null };
+  const r = await call('mount', { kind, files });
+  return label(r.path, files.length);
+}
+
+// ---------- the API the user interface sees ----------
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  if (url.origin !== location.origin || !url.pathname.includes('/api/')) return nativeFetch(input, init);
+  const p = url.pathname.slice(url.pathname.indexOf('/api/'));
+  try {
+    if (p === '/api/pick') {
+      const { kind } = JSON.parse(init.body || '{}');
+      if (kind === 'out') return reply(200, { path: '/out' });
+      if (kind === 'backup') { const files = await choose(inputs.folder); return reply(200, await mountFolder('backup', files.map((file) => ({ path: relOf(file), file })))); }
+      if (kind === 'exportFolder') { const files = await choose(inputs.folder); return reply(200, await mountFolder('export', files.map((file) => ({ path: relOf(file), file })))); }
+      if (kind === 'exports') {
+        const files = await choose(inputs.zips); const paths = [];
+        for (const f of files) paths.push((await call('upload', { name: f.name, file: f })).path);
+        return reply(200, { path: paths });
+      }
+      return reply(400, { error: 'Unknown choice.' });
+    }
+    if (p === '/api/upload') {
+      const name = url.searchParams.get('name') || 'export.zip';
+      return reply(200, await call('upload', { name, file: init.body }));
+    }
+    return reply(200, await call('api', { path: p, body: JSON.parse(init.body || '{}') }));
+  } catch (e) { return fail(e); }
+};
+
+// ---------- saving the result ----------
+const stamp = () => new Date().toISOString().slice(0, 10);
+async function saveZip(progress) {
+  onProgress = progress;
+  try {
+    const blob = await call('zip');
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = `SignalBackups-${stamp()}.zip`; a.hidden = true;
+    document.body.append(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 10 * 60 * 1000); // long enough for a slow save of a big file
+    return { size: blob.size, url, name: a.download };
+  } finally { onProgress = null; }
+}
+const canSaveFolder = typeof window.showDirectoryPicker === 'function';
+async function saveFolder(progress) {
+  const handle = await window.showDirectoryPicker({ mode: 'readwrite' }); // must run straight from the click
+  onProgress = progress;
+  try { await call('saveFolder', { handle }); return {}; } finally { onProgress = null; }
+}
+
+window.SCI_WEB = {
+  canSaveFolder, saveZip, saveFolder,
+  dropFolder: async (entry, kind) => mountFolder(kind, await readEntry(entry)),
+  set onLocked(fn) { onLocked = fn; },
+  wipe: () => call('wipe'),
+};
+document.documentElement.classList.add('web');

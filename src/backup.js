@@ -4,9 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { AccountEntropyPool } from '@signalapp/libsignal-client/dist/AccountKeys.js';
-import { MessageBackupKey, validate, Purpose } from '@signalapp/libsignal-client/dist/MessageBackup.js';
-import { InputStream } from '@signalapp/libsignal-client/dist/io.js';
 import { UserError } from './errors.js';
 import { readVarint, varint, parse, get, getAll } from './protobuf.js';
 
@@ -18,17 +15,33 @@ export function normalizeKey(shown) {
   return shown.trim().replace(/\s+/g, '').toLowerCase().replaceAll('=', '0').replaceAll('#', 'o');
 }
 
+/** HKDF-SHA256 (RFC 5869) without salt. Written out here so the key derivation needs no native library (it also runs in a browser). */
+function hkdf(ikm, info, length) {
+  const prk = crypto.createHmac('sha256', Buffer.alloc(32)).update(ikm).digest();
+  const out = [];
+  let prev = Buffer.alloc(0);
+  for (let i = 1, got = 0; got < length; i++) {
+    prev = crypto.createHmac('sha256', prk).update(Buffer.concat([prev, info, Buffer.from([i])])).digest();
+    out.push(prev); got += prev.length;
+  }
+  return Buffer.concat(out).subarray(0, length);
+}
+const label = (s) => Buffer.from(s, 'ascii');
+
+/**
+ * Keys of a local backup, derived from the recovery key ("account entropy pool", 64 characters a-z0-9).
+ * The labels and the construction were read from libsignal and are checked against it by a test.
+ */
 export function deriveKeys(snapshotDir, shownKey) {
   const aep = normalizeKey(shownKey);
-  if (aep.length !== 64 || !AccountEntropyPool.isValid(aep)) {
-    throw new UserError('keyInvalid');
-  }
-  const backupKey = AccountEntropyPool.deriveBackupKey(aep);
+  if (!/^[a-z0-9]{64}$/.test(aep)) throw new UserError('keyInvalid');
+  const backupKey = hkdf(Buffer.from(aep, 'ascii'), label('20240801_SIGNAL_BACKUP_KEY'), 32);
   const meta = fs.readFileSync(path.join(snapshotDir, 'metadata'));
   const { iv, ct } = parseMetadata(meta);
-  const metaKey = Buffer.from(backupKey.deriveLocalBackupMetadataKey());
+  const metaKey = hkdf(backupKey, label('20241011_SIGNAL_LOCAL_BACKUP_METADATA_KEY'), 32);
   const backupId = aesCtr(metaKey, iv, ct);
-  const mbk = new MessageBackupKey({ backupKey, backupId: new Uint8Array(backupId) });
+  const okm = hkdf(backupKey, Buffer.concat([label('20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:'), backupId]), 64);
+  const mbk = { hmacKey: okm.subarray(0, 32), aesKey: okm.subarray(32, 64) };
   return { backupKey, backupId, metaKey, mbk };
 }
 
@@ -87,18 +100,6 @@ export function paddedLength(n) {
   let size = 65536;
   while (size < n) size = Math.ceil(size * 1.05);
   return Math.ceil(size / 16) * 16;
-}
-
-class BufferStream extends InputStream {
-  constructor(buf) { super(); this.buf = buf; this.pos = 0; }
-  async read(n) { const s = this.buf.subarray(this.pos, this.pos + n); this.pos += s.length; return new Uint8Array(s); }
-  async skip(n) { if (this.pos + n > this.buf.length) throw new Error('skip past end of file'); this.pos += n; }
-}
-
-/** Validates a `main` file with libsignal's validator (the same code Signal itself uses). */
-export async function validateMain(mainBuf, mbk) {
-  const out = await validate(mbk, Purpose.RemoteBackup, () => new BufferStream(mainBuf), BigInt(mainBuf.length));
-  return { ok: out.ok, error: out.errorMessage, unknownFields: out.unknownFieldMessages };
 }
 
 /** Overview of recipients and chats so the user can pick a target chat. */

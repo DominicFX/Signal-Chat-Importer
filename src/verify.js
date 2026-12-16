@@ -8,7 +8,8 @@ import { parse, get } from './protobuf.js';
 import { decryptBlob } from './media.js';
 
 /** @param {string|object} shownKeyOrKeys the recovery key as shown in Signal, or the keys already derived from it */
-export function verifySnapshot(snapshotDir, shownKeyOrKeys) {
+/** @param {{only?: Set<string>|null}} [opt] only decrypt these files again (the browser version checks just the new attachments, the old ones are copied unchanged) */
+export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}) {
   const k = typeof shownKeyOrKeys === 'string' ? deriveKeys(snapshotDir, shownKeyOrKeys) : shownKeyOrKeys;
   const frames = readFrames(snapshotDir, k.mbk);
   const filesDir = path.join(path.dirname(snapshotDir), 'files');
@@ -34,6 +35,7 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys) {
       const file = path.join(filesDir, name.slice(0, 2), name);
       if (!indexed.has(name)) problems.push(`not in index: ${name.slice(0, 12)}`);
       if (!fs.existsSync(file)) { problems.push(`file missing: ${name.slice(0, 12)}`); continue; }
+      if (only && !only.has(name)) { checked++; continue; }
       try {
         const plain = decryptBlob(fs.readFileSync(file), localKey, size);
         if (!crypto.createHash('sha256').update(plain).digest().equals(hash)) problems.push(`wrong hash: ${name.slice(0, 12)}`);

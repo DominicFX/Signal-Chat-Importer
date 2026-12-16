@@ -121,6 +121,7 @@
       </div>
     </div>
   </header>
+  <p class="small" id="webIntro" data-i18n="web.intro" hidden></p>
   <div id="notice"></div>
 
   <section class="card" id="c1">
@@ -128,6 +129,7 @@
     <div id="dropBackup" class="drop" data-i18n-html="step1.drop"></div>
     <label for="bpath" data-i18n="step1.folder"></label>
     <div class="row"><input type="text" id="bpath" dir="ltr" placeholder="/path/to/SignalBackups" spellcheck="false"><button id="bBrowse" hidden data-i18n="browse"></button></div>
+    <div id="bPicked" class="small"></div>
     <label for="bkey" data-i18n="step1.key"></label>
     <div class="row"><input type="password" id="bkey" dir="ltr" autocomplete="off" spellcheck="false"><button id="bShow" type="button"></button></div>
     <p class="small" data-i18n="step1.keyNote"></p>
@@ -164,7 +166,8 @@
 <script>/*__FLAGS__*/</script>
 <script>/*__I18N__*/</script>
 <script>
-const PICKER = '__PICKER__' === 'true';
+const WEB = !!globalThis.SCI_WEB;   // the browser version: everything runs inside this page (see web/main.js)
+const PICKER = WEB || '__PICKER__' === 'true';
 const $ = (id) => document.getElementById(id);
 const { LANGS, T } = globalThis.I18N;
 const S = { backup: null, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
@@ -301,6 +304,10 @@ function paintPriv() {
   $('privScrMem').checked = PRIV.scratchMode === 'memory'; $('privScrEnc').checked = PRIV.scratchMode === 'encrypted';
   $('privFolderRow').hidden = PRIV.scratchMode !== 'encrypted'; $('privFolder').value = PRIV.scratchDir ?? ''; $('privFolder').placeholder = t('priv.folder');
   $('privBrowse').textContent = t('browse'); $('privBrowse').hidden = !PICKER;
+  if (WEB) { // nothing is written to disk in the browser: no working folder, no voice conversion
+    $('privInfo').textContent = t('web.privInfo');
+    for (const el of [$('privScrL'), $('privScrMem').closest('label'), $('privScrEnc').closest('label'), $('privFolderRow'), $('privVoice').closest('label'), $('privVoiceNote')]) el.hidden = true;
+  }
   $('privVoiceT').textContent = t('priv.voice'); $('privVoice').checked = !!PRIV.convertVoice;
   $('privVoiceNote').textContent = !PRIV.convertVoice ? t('priv.voiceOff') : PRIV.voiceTemp === 'ram' ? t('priv.voiceRam') : t('priv.voiceDisk', { where: PRIV.voiceTemp === 'chosen' ? PRIV.scratchDir : t('priv.sysTemp') });
 }
@@ -351,7 +358,23 @@ function dropZone(el, onPaths) {
 }
 const realPath = (f) => (window.signalImporter?.pathForFile ? window.signalImporter.pathForFile(f) : '');
 
-dropZone($('dropBackup'), (files) => {
+/** Browser version: show which folder was chosen instead of a path (the real path is inside the page's memory). */
+function setPicked(r, kind) {
+  if (!r?.path) return;
+  if (kind === 'backup') { $('bpath').value = r.path; S.picked = r.label ?? null; box($('bPicked'), () => S.picked ? h('span', { dir: 'auto' }, t('web.picked', S.picked)) : null); $('bkey').focus(); }
+}
+dropZone($('dropBackup'), async (files, entries) => {
+  if (WEB) {
+    try {
+      if (entries[0]?.isDirectory) setPicked(await SCI_WEB.dropFolder(entries[0], 'backup'), 'backup');
+      else if (files[0] && /\.zip$/i.test(files[0].name)) {
+        const r = await fetch('/api/upload?name=' + encodeURIComponent(files[0].name), { method: 'POST', headers: { 'x-requested-with': 'sci' }, body: files[0] });
+        const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error), j);
+        setPicked({ path: j.path, label: { name: files[0].name, files: 1 } }, 'backup');
+      } else box($('bMsg'), () => note('warn', t('web.dropWhat')));
+    } catch (e) { box($('bMsg'), () => note('bad', errText(e))); }
+    return;
+  }
   const p = files[0] && realPath(files[0]);
   if (p) { $('bpath').value = p; $('bkey').focus(); }
   else box($('bMsg'), () => note('warn', t('step1.browserDrop')));
@@ -362,7 +385,11 @@ dropZone($('dropExp'), async (files, entries) => {
   for (const [i, f] of files.entries()) {
     const p = realPath(f);
     if (p) { paths.push(p); continue; }
-    if (entries[i]?.isDirectory) { box($('eMsg'), () => note('warn', t('step2.browserFolder'))); continue; }
+    if (entries[i]?.isDirectory) {
+      if (!WEB) { box($('eMsg'), () => note('warn', t('step2.browserFolder'))); continue; }
+      try { const r = await SCI_WEB.dropFolder(entries[i], 'export'); if (r.path) paths.push(r.path); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); }
+      continue;
+    }
     if (!/\.zip$/i.test(f.name)) { box($('eMsg'), () => note('warn', t('step2.needZip', { name: f.name }))); continue; }
     box($('eMsg'), () => note('ok', t('step2.readingFile', { name: f.name })));
     const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-requested-with': 'sci' }, body: f });
@@ -374,7 +401,7 @@ dropZone($('dropExp'), async (files, entries) => {
 
 // ---------- step 1: backup ----------
 if (PICKER) { for (const id of ['bBrowse', 'oBrowse']) $(id).hidden = false; $('expBtns').hidden = false; }
-async function pick(kind, input) { try { const r = await api('/api/pick', { kind }); if (r.path) input.value = r.path; } catch (e) { box($('bMsg'), () => note('bad', errText(e))); } }
+async function pick(kind, input) { try { const r = await api('/api/pick', { kind }); if (r.path) { input.value = r.path; if (WEB) setPicked(r, kind); } } catch (e) { box($('bMsg'), () => note('bad', errText(e))); } }
 $('bBrowse').onclick = () => pick('backup', $('bpath'));
 $('oBrowse').onclick = () => pick('out', $('opath'));
 $('bShow').onclick = () => { const k = $('bkey'); k.type = k.type === 'password' ? 'text' : 'password'; $('bShow').textContent = t(k.type === 'password' ? 'step1.show' : 'step1.hide'); };
@@ -428,7 +455,7 @@ const partnersOf = (it) => it.senders.filter((n) => n !== it.me);
 /** Another export of the same chat (same phone number or same name)? Then it gets the same target, so the exports are merged. */
 function linkSameChat(it) {
   const norm = (x) => (x ?? '').normalize('NFKD').replace(/[̀-ͯـً-ٟ\s‎‏؜⠀]/g, '').toLowerCase();
-  const other = S.items.find((o) => !o.needsPassword && o.isGroup === it.isGroup && o.include && (norm(o.title) === norm(it.title) || o.phones.some((p) => it.phones.includes(p))));
+  const other = S.items.find((o) => o !== it && !o.needsPassword && o.isGroup === it.isGroup && o.include && (norm(o.title) === norm(it.title) || o.phones.some((p) => it.phones.includes(p))));
   if (!other) return;
   Object.assign(it, { mode: other.mode, chatId: other.chatId, name: other.name, phone: other.phone, me: it.me || other.me, mergedWith: other.fileName, mapping: { ...other.mapping } });
 }
@@ -556,16 +583,34 @@ function updatePreview() {
 $('opath').oninput = updatePreview; $('stk').onchange = schedulePlan;
 
 // ---------- step 3: run ----------
+/** Browser version: the finished backup is offered as a ZIP download and, where the browser allows it, written into a folder. */
+function saveBox() {
+  const status = h('div', { class: 'small', style: 'margin-top:6px' });
+  const progress = (done, total) => { status.textContent = t('web.saving', { pct: total ? Math.floor((done * 100) / total) : 0 }); };
+  const run = (btn, fn, doneText) => async () => {
+    btn.disabled = true; progress(0, 0);
+    try { await fn(progress); status.textContent = t(doneText); } catch (e) { if (e?.name === 'AbortError') status.textContent = ''; else status.replaceChildren(note('bad', errText(e))); }
+    btn.disabled = false;
+  };
+  const zipBtn = h('button', { class: 'primary' }, t('web.saveZip'));
+  zipBtn.onclick = run(zipBtn, (p) => SCI_WEB.saveZip(p), 'web.saveDone');
+  const kids = [h('div', { class: 'row', style: 'margin-top:10px' }, zipBtn)];
+  if (SCI_WEB.canSaveFolder) { const folderBtn = h('button', {}, t('web.saveFolder')); folderBtn.onclick = run(folderBtn, (p) => SCI_WEB.saveFolder(p), 'web.saveFolderDone'); kids[0].append(folderBtn); }
+  kids.push(status, h('div', { class: 'small', style: 'margin-top:6px' }, t('web.zipNote')));
+  return h('div', {}, kids);
+}
 function resultNode(r) {
   const failed = r.results.filter((x) => !x.ok);
-  const out = h('div', { class: 'msg ' + (failed.length ? 'bad' : r.validation?.ok ? 'ok' : 'warn') });
+  const valid = r.validation?.ok || (WEB && r.validation?.skipped);
+  const out = h('div', { class: 'msg ' + (failed.length ? 'bad' : valid ? 'ok' : 'warn') });
   if (failed.length) out.append(h('div', {}, t('step3.failedHead')), h('ul', { class: 'res' }, failed.map((f) => h('li', { dir: 'auto' }, `${visible(f.label)}: ${errText(f)}`))));
   else {
-    out.append(h('div', {}, r.validation?.ok ? t('step3.done') : t('step3.notValid', { error: r.validation?.error })),
+    out.append(h('div', {}, r.validation?.ok ? t('step3.done') : valid ? t('step3.doneUnchecked') : t('step3.notValid', { error: r.validation?.error })),
       h('ul', { class: 'res' }, r.results.map((x) => h('li', { dir: 'auto' }, t('step3.line', { label: visible(x.label), target: x.createdChat ? t('step3.newChat') : visible(x.targetName ?? ''), added: addedCount(x.stats), dup: x.stats.skippedExisting })))),
       h('div', { class: 'small', style: 'margin-top:8px' }, t('step3.integrity', { a: r.verification.checkedAttachments, p: r.verification.problems.length, m: r.newMedia })),
-      h('div', { style: 'margin-top:8px' }, t('step3.output') + ' ', h('code', { dir: 'ltr' }, r.outSnapshot)),
-      h('div', { class: 'small', style: 'margin-top:6px' }, t('step3.restore')));
+      ...(WEB ? [] : [h('div', { style: 'margin-top:8px' }, t('step3.output') + ' ', h('code', { dir: 'ltr' }, r.outSnapshot))]),
+      h('div', { class: 'small', style: 'margin-top:6px' }, t(WEB ? 'web.restore' : 'step3.restore')),
+      ...(WEB ? [saveBox()] : []));
     if (r.warnings?.length) out.append(h('ul', { class: 'res', dir: 'auto' }, r.warnings.map((w) => h('li', {}, w))));
   }
   return out;
@@ -584,6 +629,12 @@ $('go').onclick = async () => {
   let prefs = {}; try { prefs = await api('/api/prefs'); } catch { /* no saved settings */ }
   S.tz = prefs.tz && ZONES.includes(prefs.tz) ? prefs.tz : SYSTEM_TZ;  // a saved zone this browser does not know falls back to the computer's
   S.lang = T[prefs.lang] ? prefs.lang : detectLang();
+  if (WEB) { // the browser version has no folders to type in: the chosen folder is shown by name
+    $('webIntro').hidden = false; $('opath').value = '/out';
+    $('bpath').hidden = true; $('bBrowse').hidden = false; $('oBrowse').closest('.row').hidden = true; // the folder to save to is chosen at the end
+    document.querySelector('label[for=bpath]').dataset.i18n = 'web.step1.folder';
+    document.querySelector('label[for=opath]').dataset.i18n = 'web.step3.out';
+  }
   buildLangList(); applyStatic();
   await loadPriv();
   setInterval(pollStatus, 10_000);

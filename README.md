@@ -16,6 +16,39 @@ and your original backup is never modified.
 >
 > Unofficial. Not affiliated with, endorsed by, or sponsored by Signal, Meta (WhatsApp) or Telegram.
 
+**Try it without installing anything: [https://signal.dominicmoritz.com/importer/](https://signal.dominicmoritz.com/importer/)** (the browser version, see below).
+
+## Browser version
+
+There is also a **browser version** that needs no installation: open [https://signal.dominicmoritz.com/importer/](https://signal.dominicmoritz.com/importer/), choose your Signal backup folder, type the
+recovery key, add your chat exports, and download the finished backup as a ZIP (in Chrome and Edge it can also be written
+straight into a folder). It is the same program as the desktop version, running inside your browser tab:
+**nothing is uploaded** (the page's Content-Security-Policy forbids every network connection), nothing is stored
+(no cookies, no local storage), and closing or reloading the tab - or the lock button / idle timeout - erases everything.
+
+The copy at [https://signal.dominicmoritz.com](https://signal.dominicmoritz.com) is built from this repository (more Signal tools are planned there); the SHA-256 of every file it serves is
+published at [https://signal.dominicmoritz.com/BUILD-HASHES.txt](https://signal.dominicmoritz.com/BUILD-HASHES.txt) so you can compare it with your own build (the files under `/importer/` must match; the site's start page is not part of this repository). The browser version consists of static files only (no server code). Build it with `npm ci && npm run build:web` (output in `dist-web/`) and serve
+that folder with any static web server that sends the headers of `web/site/_headers` (they carry the strict
+Content-Security-Policy: without them the page's no-network guarantee is not enforced). The page is then at `/importer/`.
+
+What is different from the desktop version:
+
+- Signal's own validator (libsignal) is native code and does not run in a browser. Instead every **new** attachment is decrypted
+  again and compared, and the output of the browser version was checked against the desktop version and against libsignal in
+  the automated tests (`test/web.test.js`, and by hand with a larger test backup).
+- Voice messages are **not converted** (no ffmpeg in the browser): they stay Ogg/Opus, which iOS probably cannot play. Use the
+  desktop version for chats with voice messages.
+- The old media of your backup are only referenced (not loaded) and are copied into the ZIP when you save; the chat exports,
+  the database file and the result are held in memory. Very large backups or exports (several GB) can exceed what your browser allows;
+  then use the desktop version. A single file in the result must be smaller than 4 GiB (ZIP limit).
+- No working folder / encrypted spool setting (nothing is written to disk until you save).
+- **Trust:** you have to trust whoever serves the page, because a site could serve changed code. Mitigations: the source is open,
+  `BUILD-HASHES.txt` lists the SHA-256 of every served file (compare it with your own `npm run build:web`), and you can build and
+  open it locally. For the most sensitive data, use the desktop version offline.
+- Tested: Chromium (Playwright, Linux) end to end. **Not tested:** Safari, Firefox, Windows/macOS browsers, mobile browsers, the
+  real folder picker of Chrome/Edge (an in-page folder stood in for it). The largest run so far: a 29 MB backup plus a 131 MB export
+  (6,400 messages, 311 media files) took about 20 seconds in headless Chromium and gave a valid 166 MB result; much larger backups are untested.
+
 ## Sources
 
 | Source | State |
@@ -205,7 +238,10 @@ only one contact card per message (see the table).
 - `src/format.js` - WhatsApp markup -> Signal text styles; `src/vcard.js`, `src/bodies.js` - contact cards and polls
 - `src/pipeline.js` - imports several chats into one new snapshot; `src/exports.js` describes an export for the UI
 - `src/verify.js` - decrypts every written attachment again and compares hashes
+- `src/api.js` - all calls of the user interface (used by the local server and by the browser version alike)
 - `src/server.js` + `ui/`, `electron/` - local UI (bound to `127.0.0.1`, one-time start link, session cookie, CSP)
+- `web/`, `scripts/build-web.mjs` - the browser version: a Web Worker runs the same code with small browser replacements for
+  Node's `fs`, `crypto` and `zlib` (`web/shims/`), `web/main.js` connects the page, `web/site/_headers` holds the security headers
 
 Run the tests with `npm test` (the test data are invented; the Telegram tests build their own protected exports). Never commit real chats, backups or keys (see `.gitignore`).
 

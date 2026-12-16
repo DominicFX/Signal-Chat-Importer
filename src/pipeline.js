@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { UserError } from './errors.js';
-import { deriveKeys, readFrames, summarize, writeSnapshot, validateMain } from './backup.js';
+import { deriveKeys, readFrames, summarize, writeSnapshot } from './backup.js';
 import { buildFrames, createContactChat, phoneDigits } from './importer.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
@@ -66,6 +66,9 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  * @param {object[]} o.jobs       { label, exportDir, source, me?, timeZone?, stickers?, loaded?,
  *                                  target: {mode:'existing', chatId} | {mode:'new', name, phone} }
  * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
+ * @param {Function|null} [o.validate]  checks the written `main` file (default: libsignal's validator, which needs Node);
+ *                                 null = do not validate (the browser version, which has no native libsignal)
+ * @param {boolean} [o.verifyNewOnly]  only decrypt the NEW attachments again (default: all of them, old ones included)
  */
 export async function runJobs(o) {
   const dryRun = !o.outDir;
@@ -147,8 +150,9 @@ export async function runJobs(o) {
   const oldIndex = fs.existsSync(path.join(o.snapshotDir, 'files')) ? fs.readFileSync(path.join(o.snapshotDir, 'files')) : Buffer.alloc(0);
   const filesIndex = Buffer.concat([oldIndex, ...blobs.map((b) => indexEntry(b.name))]);
   const written = writeSnapshot(outParent, working, { mbk: k.mbk, metaKey: k.metaKey, backupId: k.backupId, filesIndex });
-  out.validation = await validateMain(written.main, k.mbk);
-  out.verification = verifySnapshot(written.dir, o.session?.k ?? o.key);
+  const validate = o.validate === undefined ? (await import('./validate.js')).validateMain : o.validate;
+  out.validation = validate ? await validate(written.main, k) : { ok: null, skipped: true, error: null, unknownFields: [] };
+  out.verification = verifySnapshot(written.dir, o.session?.k ?? o.key, { only: o.verifyNewOnly ? new Set(blobs.map((b) => b.name)) : null });
   out.outSnapshot = written.dir;
   out.newMedia = blobs.length;
   return out;

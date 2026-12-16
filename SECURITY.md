@@ -56,6 +56,26 @@ all permission requests denied, navigation to anything but the local page blocke
 **This was written but could not be run in the development environment (Electron does not start there).** It is
 unverified until someone runs `npm start`; please report problems.
 
+## The browser version
+
+The browser version (static files, no server code) runs the same program inside a Web Worker of your browser tab.
+
+- **No upload, no storage.** The page's Content-Security-Policy is `default-src 'none'` with `connect-src 'none'`: the page and its
+  worker cannot open any network connection, load third-party code or send beacons. There are no cookies, no `localStorage`, no
+  analytics. Chats, the backup and the recovery key exist only in the memory of the tab.
+- **Wiping.** Locking, the idle timeout (15 minutes) and `wipe` overwrite the byte arrays of the virtual file system and forget the
+  keys; closing the tab discards everything. JavaScript cannot guarantee that no copy remains in memory the browser still holds, and
+  the browser may swap memory to disk: use full-disk encryption.
+- **Saving.** The result is handed to you as a download (a ZIP, stored without compression because the content is encrypted) or,
+  in Chrome/Edge, written into a folder you choose. Where it goes after that is up to your browser and your disk.
+- **Trust in the site.** The hosted copy is at https://signal.dominicmoritz.com/importer/. The weak point of every web tool is that the server can change the code it sends. Open source, published
+  hashes of every file (`BUILD-HASHES.txt`) and the option to build or serve it yourself reduce that; they do not remove it. If the
+  host of the site is not someone you trust, do not type your recovery key there - use the desktop version offline.
+- **Headers.** `X-Frame-Options: DENY` / `frame-ancestors 'none'` (no embedding), `nosniff`, no referrer, `Cross-Origin-*` isolation,
+  HSTS. Style attributes are allowed inline (`style-src-attr 'unsafe-inline'`) because the interface sets them; scripts are not.
+- **Not available in the browser:** Signal's own validator (replaced by re-checking every new attachment; the output was compared with
+  the desktop version in tests), voice conversion, the encrypted spool.
+
 ## Password-protected Telegram exports
 
 The password is typed into the card (or given by `--export-password-file` / the `EXPORT_PASSWORD` variable, which is removed

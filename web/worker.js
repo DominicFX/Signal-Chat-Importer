@@ -1,0 +1,95 @@
+// The browser version's engine. It runs in a Web Worker (so the page stays responsive) and uses the very same code
+// as the desktop version (`src/`): the Node modules it needs (fs, crypto, zlib, ...) are replaced by small
+// browser versions at build time (see web/shims/ and scripts/build-web.mjs).
+//
+// Nothing here ever talks to a network. Everything lives in this worker's memory until the tab is closed, the
+// session is locked or the idle time is over; then the virtual file system is overwritten and forgotten.
+import { createApi } from '../src/api.js';
+import { __vfs, rmSync, mkdirSync } from 'node:fs';
+import { zipBlob, writeToDirectory } from './zipwriter.js';
+
+const BACKUP = '/backup', EXPORTS = '/exports', OUT = '/out';
+
+const api = createApi({
+  convertVoice: false,                 // no ffmpeg in the browser: voice messages stay Ogg/Opus
+  light: true,                         // Signal's own validator is native code; every new attachment is verified instead
+  maxUploadBytes: 3 * 1024 ** 3,
+  idleMinutes: 15,
+  onLock: () => { __vfs.wipe(); post({ event: 'locked' }); },
+});
+
+const post = (m) => self.postMessage(m);
+const json = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? x.toString() : x));
+const errorOf = (e) => ({ error: e?.message ?? String(e), code: e?.code, params: e?.params, notFound: !!e?.notFound });
+
+/** An async iterable over a File's bytes (works in every browser, unlike `for await` over a ReadableStream). */
+async function* chunks(file) {
+  const r = file.stream().getReader();
+  try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
+}
+
+// Files of a Signal backup that the program reads completely must be loaded: the two small snapshot files and the
+// file index. All other files (the old media, possibly gigabytes) are only referenced and copied by reference.
+const mustLoad = (rel) => {
+  const parts = rel.split('/'); const name = parts.at(-1), parent = parts.at(-2) ?? '';
+  return /^signal-backup-/.test(parent) && (name === 'main' || name === 'metadata' || name === 'files');
+};
+const clean = (rel) => String(rel).split('/').filter((s) => s && s !== '.' && s !== '..').join('/');
+
+let exportNo = 0;
+
+const ops = {
+  /** Calls one API route and returns its JSON text (so BigInt values survive). */
+  async api({ path, body }) {
+    if (path === '/api/import') { rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true }); } // a second run starts from a clean result
+    try { return json(await api.call(path, body)); } catch (e) { throw Object.assign(new Error(e.message), { payload: errorOf(e) }); }
+  },
+
+  /** Stores a chosen ZIP in memory (like an upload in the desktop version) and returns its handle. */
+  async upload({ name, file }) { return { path: await api.upload(name, chunks(file)) }; },
+
+  /** Puts the files of a chosen folder into the virtual file system and returns the folder's path there. */
+  async mount({ kind, files }) {
+    if (!files.length) throw new Error('The folder is empty.');
+    const base = kind === 'backup' ? BACKUP : `${EXPORTS}/${++exportNo}`;
+    let root = null;
+    for (const { path: rel0, file } of files) {
+      const rel = clean(rel0); if (!rel) continue;
+      root ??= rel.split('/')[0];
+      const at = `${base}/${rel}`;
+      if (kind === 'backup' && !mustLoad(rel)) __vfs.putBlob(at, file);
+      else __vfs.putBytes(at, new Uint8Array(await file.arrayBuffer()));
+    }
+    return { path: `${base}/${root}` };
+  },
+
+  /** The finished backup as a ZIP Blob (stored, not compressed: the content is encrypted already). */
+  async zip() {
+    const files = __vfs.walk(`${OUT}/SignalBackups`);
+    if (!files.length) throw new Error('There is nothing to save yet.');
+    return zipBlob(files, { prefix: 'SignalBackups/', onProgress: (done, total) => post({ event: 'progress', done, total }) });
+  },
+
+  /** Writes the finished backup into a folder chosen with the browser's folder picker (Chrome, Edge). */
+  async saveFolder({ handle }) {
+    const files = __vfs.walk(`${OUT}/SignalBackups`);
+    if (!files.length) throw new Error('There is nothing to save yet.');
+    await writeToDirectory(handle, files, { prefix: 'SignalBackups/', onProgress: (done, total) => post({ event: 'progress', done, total }) });
+    return {};
+  },
+
+  async lock() { api.lock('manual'); return {}; },
+  async wipe() { api.destroy(); __vfs.wipe(); return {}; },
+};
+
+self.onmessage = async ({ data }) => {
+  const { id, op, ...args } = data;
+  try {
+    const fn = ops[op];
+    if (!fn) throw new Error(`Unknown operation: ${op}`);
+    post({ id, ok: true, result: await fn(args) });
+  } catch (e) {
+    post({ id, ok: false, error: e.payload ?? errorOf(e) });
+  }
+};
+post({ event: 'ready' });

@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseChat, zonedToEpochMs, classifyCall } from '../src/sources/whatsapp.js';
+
+const LRM = '‎';
+const sample = [
+  `[21.11.25, 12:36:35] ‪+15555550123‬: ${LRM}Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt.`,
+  `[21.11.25, 12:36:35] Me: Hi\r`,
+  `[21.11.25, 13:43:26] Me: Zeile 1`,
+  ``,
+  `Zeile 3 nach Leerzeile`,
+  `${LRM}[04.01.26, 22:33:37] Me: ${LRM}<Anhang: 00000006-AUDIO-2026-01-04-22-33-37.opus>`,
+  `[04.01.26, 22:33:41] Anna: Bild mit Text ${LRM}<Anhang: 00000007-PHOTO.jpg>`,
+  `[18.02.26, 21:34:26] Me: ${LRM}Du hast diese Nachricht gelöscht.`,
+  `[18.02.26, 21:34:27] Anna: ${LRM}Diese Nachricht wurde gelöscht.`,
+  `[25.10.26, 00:39:14] Anna: ${LRM}Videoanruf. ${LRM}Auf einem anderen Gerät entgegengenommen`,
+  `[25.10.26, 00:40:14] Anna: ${LRM}Sprachanruf. ${LRM}Keine Antwort`,
+  `[25.10.26, 00:41:14] Me: ${LRM}Sprachanruf. ${LRM}Keine Antwort`,
+  `[25.10.26, 00:41:14] Me: Gleiche Sekunde`,
+].join('\n');
+
+test('Berlin time zone including daylight saving', () => {
+  assert.equal(zonedToEpochMs(2026, 1, 15, 12, 0, 0, 'Europe/Berlin'), Date.UTC(2026, 0, 15, 11, 0, 0));
+  assert.equal(zonedToEpochMs(2026, 7, 15, 12, 0, 0, 'Europe/Berlin'), Date.UTC(2026, 6, 15, 10, 0, 0));
+  assert.equal(zonedToEpochMs(2026, 7, 15, 12, 0, 0, 'UTC'), Date.UTC(2026, 6, 15, 12, 0, 0));
+});
+
+test('messages, multi-line, attachments, deleted, calls', () => {
+  const r = parseChat(sample);
+  assert.equal(r.me, 'Me');
+  assert.deepEqual(r.senders.sort(), ['+15555550123', 'Anna', 'Me']);
+  const byText = (t) => r.messages.find((m) => m.text === t);
+  assert.ok(byText('Hi'));
+  assert.equal(byText('Zeile 1\n\nZeile 3 nach Leerzeile').kind, 'text');
+  const audio = r.messages.find((m) => m.file?.endsWith('.opus'));
+  assert.equal(audio.kind, 'attachment'); assert.equal(audio.outgoing, true); assert.equal(audio.text, '');
+  const photo = r.messages.find((m) => m.file === '00000007-PHOTO.jpg');
+  assert.equal(photo.text, 'Bild mit Text'); assert.equal(photo.outgoing, false);
+  assert.equal(r.messages.filter((m) => m.kind === 'deleted').length, 2);
+  const calls = r.messages.filter((m) => m.kind === 'call');
+  assert.deepEqual(calls.map((c) => [c.video, c.outgoing, c.callState]), [
+    [true, false, 'ACCEPTED'], [false, false, 'MISSED'], [false, true, 'NOT_ACCEPTED'],
+  ]);
+});
+
+test('timestamps are unique and ascending', () => {
+  const r = parseChat(sample);
+  for (let i = 1; i < r.messages.length; i++) assert.ok(r.messages[i].ts > r.messages[i - 1].ts);
+});
+
+test('unknown call status is reported', () => {
+  assert.equal(classifyCall('Irgendwas Neues', true).known, false);
+  const r = parseChat(`[01.01.26, 10:00:00] Anna: Sprachanruf. Strange\n[01.01.26, 10:00:01] Me: Du hast diese Nachricht gelöscht.`);
+  assert.ok(r.warnings.some((w) => w.includes('Strange')));
+});
+
+test('missing "me" -> warning; me option overrides', () => {
+  const t = `[01.01.26, 10:00:00] Anna: Hallo\n[01.01.26, 10:00:05] Bob: Hi`;
+  assert.ok(parseChat(t).warnings.some((w) => w.includes('me')));
+  assert.equal(parseChat(t, { me: 'Bob' }).messages[1].outgoing, true);
+});

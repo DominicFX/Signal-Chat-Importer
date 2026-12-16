@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseChat, zonedToEpochMs, classifyCall } from '../src/sources/whatsapp.js';
+import { parsePoll, parseChat, zonedToEpochMs, classifyCall } from '../src/sources/whatsapp.js';
 
 const LRM = '‎';
 const sample = [
@@ -39,7 +39,7 @@ test('messages, multi-line, attachments, deleted, calls', () => {
   assert.equal(r.messages.filter((m) => m.kind === 'deleted').length, 2);
   const calls = r.messages.filter((m) => m.kind === 'call');
   assert.deepEqual(calls.map((c) => [c.video, c.outgoing, c.callState]), [
-    [true, false, 'ACCEPTED'], [false, false, 'MISSED'], [false, true, 'NOT_ACCEPTED'],
+    [true, false, 'ACCEPTED'], [false, false, 'MISSED'], [false, true, 'MISSED'], // Signal stores unanswered calls as MISSED in both directions
   ]);
 });
 
@@ -58,4 +58,27 @@ test('missing "me" -> warning; me option overrides', () => {
   const t = `[01.01.26, 10:00:00] Anna: Hallo\n[01.01.26, 10:00:05] Bob: Hi`;
   assert.ok(parseChat(t).warnings.some((w) => w.includes('me')));
   assert.equal(parseChat(t, { me: 'Bob' }).messages[1].outgoing, true);
+});
+
+test('call outcomes: "Beendet" is a connected call, unanswered calls are MISSED in both directions', () => {
+  assert.equal(classifyCall('Beendet', true).state, 'ACCEPTED');
+  assert.equal(classifyCall('Auf einem anderen Ger\u00e4t entgegengenommen', true).state, 'ACCEPTED');
+  assert.equal(classifyCall('Keine Antwort', false).state, 'MISSED');
+  assert.equal(classifyCall('Keine Antwort', true).state, 'MISSED');
+  assert.equal(classifyCall('Abgelehnt', true).state, 'NOT_ACCEPTED');
+  assert.equal(classifyCall('Beendet', false).known, true);
+});
+
+test('polls are recognized (question, options, votes); other text is not', () => {
+  const t = 'ABSTIMMUNG:\nWann?\nOPTION: Montag (0 Stimmen)\nOPTION: Dienstag (2 Stimmen)\nOPTION: Mittwoch (1 Stimme)';
+  assert.deepEqual(parsePoll(t), { question: 'Wann?', options: [{ text: 'Montag', votes: 0 }, { text: 'Dienstag', votes: 2 }, { text: 'Mittwoch', votes: 1 }] });
+  assert.deepEqual(parsePoll('ABSTIMMUNG:\nMehrzeilig\nFrage\nOPTION: A (0 Stimmen)\nOPTION: B (0 Stimmen)').question, 'Mehrzeilig\nFrage');
+  // the real export puts a no-break space (U+00A0) between the number and "Stimmen"
+  assert.equal(parsePoll('\u200eABSTIMMUNG:\nFrage\n\u200eOPTION: A (0\u00a0Stimmen)\n\u200eOPTION: B (3\u00a0Stimmen)'.replace(/\u200e/g, '')).options[1].votes, 3);
+  assert.equal(parsePoll('ABSTIMMUNG:\nNur Frage'), null);
+  assert.equal(parsePoll('Hallo\nOPTION: A (0 Stimmen)'), null);
+  assert.equal(parsePoll('ABSTIMMUNG:\nF\nOPTION: A (0 Stimmen)\nZwischen\nOPTION: B (0 Stimmen)'), null);
+  const r = parseChat(`[01.01.26, 10:00:00] Anna: Hi\n[01.01.26, 10:00:05] Me: ${t}`);
+  const poll = r.messages.find((m) => m.kind === 'poll');
+  assert.equal(poll.poll.options.length, 3); assert.ok(poll.text.startsWith('ABSTIMMUNG'));
 });

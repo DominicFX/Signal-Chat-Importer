@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { UserError } from './errors.js';
 import { deriveKeys, readFrames, summarize, writeSnapshot, validateMain } from './backup.js';
-import { buildFrames } from './importer.js';
-import { createAttachmentFactory, indexEntry } from './media.js';
+import { buildFrames, createContactChat, phoneDigits } from './importer.js';
+import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
 import { extractZip } from './zip.js';
 import { detectSource } from './sources/index.js';
@@ -53,36 +54,112 @@ export function inspectBackup(snapshotDir, shownKey) {
   return { k, frames, summary: summarize(frames) };
 }
 
-/**
- * @param {{snapshotDir: string, key: string, exportDir: string, source: object, outDir: string,
- *          chatId: bigint, me?: string, timeZone?: string, stickers?: 'sticker'|'image'}} o
- */
-export async function importChat(o) {
-  const { k, frames, summary } = inspectBackup(o.snapshotDir, o.key);
-  const chat = summary.chats.find((c) => c.chatId === o.chatId);
-  if (!chat) throw new Error(`Chat ${o.chatId} not found in the backup`);
-  if (chat.recipient?.type === 'group') throw new Error('Group chats are not supported yet.');
+const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) + b[k]; return a; };
 
-  const loaded = o.source.load(o.exportDir, { timeZone: o.timeZone ?? 'Europe/Berlin', me: o.me ?? null });
-  if (!loaded.me) throw new Error('Could not tell which sender is "me" (pass `me`).');
-  const media = createAttachmentFactory(o.exportDir, { stickers: o.stickers ?? 'sticker' });
-  const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
-  const { frames: added, stats } = buildFrames(frames, target, loaded.messages, media.body);
+/**
+ * Import one or more chats in one go. All chats end up in ONE new snapshot; the original backup stays untouched.
+ *
+ * @param {object} o
+ * @param {string} o.snapshotDir  newest snapshot of the original backup
+ * @param {string} o.key          recovery key as shown in Signal
+ * @param {{k: object, frames: Buffer[]}} [o.session]  already-read backup (skips reading it again)
+ * @param {object[]} o.jobs       { label, exportDir, source, me?, timeZone?, stickers?, loaded?,
+ *                                  target: {mode:'existing', chatId} | {mode:'new', name, phone} }
+ * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
+ */
+export async function runJobs(o) {
+  const dryRun = !o.outDir;
+  const { k, frames } = o.session ?? inspectBackup(o.snapshotDir, o.key);
+  const working = [...frames];
+  let summary = summarize(working);
+  const blobs = [], warnings = [], results = [];
+  const total = {};
+  const createdByPhone = new Map(); // phone digits -> chat created earlier in this run (several exports of one chat)
+
+  for (const job of o.jobs) {
+    const res = { label: job.label, ok: false };
+    results.push(res);
+    try {
+      const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null });
+      if (!loaded.me) throw new UserError('noMe');
+      let chat;
+      if (loaded.isGroup && job.target.mode !== 'existing') throw new UserError('newGroup');
+      if (job.target.mode === 'existing') {
+        chat = summary.chats.find((c) => c.chatId === BigInt(job.target.chatId));
+        if (!chat) throw new UserError('chatMissing');
+        if (chat.recipient?.type === 'group' && !loaded.isGroup) throw new UserError('groupForOneToOne');
+        if (chat.recipient?.type !== 'group' && loaded.isGroup) throw new UserError('oneToOneForGroup');
+      } else {
+        const digits = phoneDigits(job.target.phone);
+        const earlier = digits && createdByPhone.get(digits);
+        if (earlier) { // another export of the same chat already created it: merge into that chat
+          chat = summary.chats.find((c) => c.chatId === earlier);
+          res.mergedIntoNewChat = true;
+        } else {
+          const dup = digits && summary.chats.find((c) => c.recipient?.e164 === `+${digits}`);
+          if (dup) throw new UserError('numberExists', { digits, name: dup.recipient.name });
+          const made = createContactChat(working, { name: job.target.name, phone: job.target.phone });
+          summary = summarize(working);
+          chat = summary.chats.find((c) => c.chatId === made.chatId);
+          createdByPhone.set(digits, made.chatId);
+          res.createdChat = { name: job.target.name, phone: `+${digits}` };
+        }
+      }
+      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker' });
+      const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
+      if (chat.recipient?.type === 'group') {
+        // Every sender of the export (except you) must be matched with a member of the Signal group.
+        const mapping = job.target.mapping ?? {};
+        const members = chat.recipient.members ?? [];
+        const authors = new Map();
+        for (const sender of loaded.senders.filter((n) => n !== loaded.me)) {
+          const id = mapping[sender] ? BigInt(mapping[sender]) : null;
+          if (id === null || !members.some((m) => m.id === id)) throw new UserError('chooseMember', { sender: sender.replace(/[\u200e\u200f\u2800]/g, '') || '(no name)' });
+          authors.set(sender, id);
+        }
+        if (!members.length) throw new UserError('noMembers');
+        target.group = { members: members.map((m) => m.id), authors };
+      }
+      const { frames: added, stats } = buildFrames(working, target, loaded.messages, media.body);
+      working.push(...added);
+      blobs.push(...media.blobs);
+      warnings.push(...loaded.warnings, ...media.warnings);
+      Object.assign(res, { ok: true, stats, targetName: chat.recipient?.name });
+      sumStats(total, stats);
+    } catch (e) {
+      res.error = e.message; res.code = e.code; res.params = e.params;
+    }
+  }
+  const out = { results, total, warnings: [...new Set(warnings)] };
+  if (dryRun || !results.some((r) => r.ok)) return out;
+  if (results.some((r) => !r.ok)) return { ...out, aborted: true };
 
   // Output goes to its own folder; the originals stay untouched.
   const parent = path.dirname(o.snapshotDir);
   const outParent = path.join(o.outDir, 'SignalBackups');
   fs.mkdirSync(outParent, { recursive: true });
-  const linked = mirrorFiles(path.join(parent, 'files'), path.join(outParent, 'files'));
-  for (const { name, blob } of media.blobs) {
+  out.linkedMedia = mirrorFiles(path.join(parent, 'files'), path.join(outParent, 'files'));
+  for (const { name, blob } of blobs) {
     const d = path.join(outParent, 'files', name.slice(0, 2));
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, name), blob);
   }
   const oldIndex = fs.existsSync(path.join(o.snapshotDir, 'files')) ? fs.readFileSync(path.join(o.snapshotDir, 'files')) : Buffer.alloc(0);
-  const filesIndex = Buffer.concat([oldIndex, ...media.blobs.map((b) => indexEntry(b.name))]);
-  const out = writeSnapshot(outParent, [...frames, ...added], { mbk: k.mbk, metaKey: k.metaKey, backupId: k.backupId, filesIndex });
-  const validation = await validateMain(out.main, k.mbk);
-  const verification = verifySnapshot(out.dir, o.key);
-  return { source: o.source.id, stats, validation, verification, warnings: [...loaded.warnings, ...media.warnings], outSnapshot: out.dir, linkedMedia: linked, newMedia: media.blobs.length };
+  const filesIndex = Buffer.concat([oldIndex, ...blobs.map((b) => indexEntry(b.name))]);
+  const written = writeSnapshot(outParent, working, { mbk: k.mbk, metaKey: k.metaKey, backupId: k.backupId, filesIndex });
+  out.validation = await validateMain(written.main, k.mbk);
+  out.verification = verifySnapshot(written.dir, o.key);
+  out.outSnapshot = written.dir;
+  out.newMedia = blobs.length;
+  return out;
+}
+
+/** Single-chat import (used by the command line). */
+export async function importChat(o) {
+  const r = await runJobs({
+    snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir,
+    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, target: { mode: 'existing', chatId: o.chatId } }],
+  });
+  if (r.results[0].error) throw new Error(r.results[0].error);
+  return { source: o.source.id, stats: r.results[0].stats, validation: r.validation, verification: r.verification, warnings: r.warnings, outSnapshot: r.outSnapshot, linkedMedia: r.linkedMedia, newMedia: r.newMedia };
 }

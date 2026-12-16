@@ -14,6 +14,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { enc, cat } from './protobuf.js';
+import { contactBody, isVcardFile } from './bodies.js';
+import { parseVcard } from './vcard.js';
+import { textBody } from './format.js';
 
 const sha256 = (...b) => crypto.createHash('sha256').update(Buffer.concat(b)).digest();
 
@@ -116,6 +119,30 @@ export function transcodeToM4a(plain) {
  * Turns exported attachments into backup message bodies and collects the blobs.
  * @param {string} exportDir extracted chat export (folder with the chat file and its attachments)
  */
+/**
+ * The file of an attachment inside the export folder, or null. The chat text and the ZIP may write the same name with
+ * different Unicode normalization (one letter "é" vs "e" + accent, common with names in Cyrillic, Arabic, Hindi ...),
+ * so a name that is not found as written is compared in normalized form. Names outside the folder are refused.
+ */
+export function resolveExportFile(dir, name) {
+  const root = path.resolve(dir);
+  const direct = path.resolve(root, name);
+  if (direct !== root && !direct.startsWith(root + path.sep)) return null;
+  if (fs.existsSync(direct)) return direct;
+  const parent = path.dirname(direct);
+  if (!fs.existsSync(parent)) return null;
+  const want = path.basename(direct).normalize('NFC');
+  const hit = fs.readdirSync(parent).find((f) => f.normalize('NFC') === want);
+  return hit ? path.join(parent, hit) : null;
+}
+
+/** Contact cards of a .vcf file, or null if it is not one / cannot be read. */
+function readCards(file, name) {
+  if (!file || !isVcardFile(name)) return null;
+  const cards = parseVcard(fs.readFileSync(file, 'utf8'));
+  return cards.length ? cards : null;
+}
+
 export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true } = {}) {
   const blobs = []; // { name, blob }
   const warnings = [];
@@ -123,9 +150,14 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
   const pack = { id: crypto.randomBytes(16), key: crypto.randomBytes(32) };
   let stickerNo = 0, warnedVoice = false;
   const body = (m) => {
-    const file = path.join(exportDir, m.file);
-    if (!fs.existsSync(file)) { warnings.push(`Attachment missing from export: ${m.file}`); return null; }
+    const file = resolveExportFile(exportDir, m.file);
+    if (!file) { warnings.push(`Attachment missing from export: ${m.file}`); return null; }
     let plain = fs.readFileSync(file);
+    if (isVcardFile(m.file)) { // a shared contact becomes a Signal contact card
+      const cards = readCards(file, m.file);
+      if (cards) return contactBody(cards);
+      warnings.push(`Contact file could not be read, imported as a normal file: ${m.file}`);
+    }
     let fileName = m.file;
     let info = sniff(fileName, plain);
     const voice = /-AUDIO-/.test(m.file) && info.type.startsWith('audio/');
@@ -159,7 +191,23 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       enc.bool(3, true),
       enc.bytes(4, crypto.randomBytes(16)),
     );
-    return enc.msg(11, [m.text ? enc.msg(2, [enc.str(1, m.text)]) : null, enc.msg(3, [attachment])]);
+    return enc.msg(11, [m.text ? textBody(m.text) : null, enc.msg(3, [attachment])]);
   };
+  // Lets the importer know in advance (for the duplicate check) whether a file will become a contact card.
+  body.kindOf = (m) => readCards(resolveExportFile(exportDir, m.file), m.file) ? 'contact' : null;
   return { body, blobs, warnings };
+}
+
+/** Stand-in for a preview run: reports whether an attachment would be imported, but encrypts and writes nothing. */
+export function createDryRunFactory(exportDir) {
+  // A valid (empty) media message, so later jobs of the same preview can still read the frames they follow.
+  const placeholder = enc.msg(11, [enc.msg(3, [enc.msg(1, [])])]);
+  const contact = contactBody([{ given: 'x', family: '', phones: [], emails: [], organization: '' }]);
+  const body = (m) => {
+    const file = resolveExportFile(exportDir, m.file);
+    if (!file) return null;
+    return readCards(file, m.file) ? contact : placeholder;
+  };
+  body.kindOf = (m) => (readCards(resolveExportFile(exportDir, m.file), m.file) ? 'contact' : null);
+  return { body, blobs: [], warnings: [] };
 }

@@ -1,124 +1,490 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Signal Chat Importer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal Chat Importer</title>
 <style>
-  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --fg:#1b1d21; --muted:#667; --acc:#2c6bed; --ok:#0a7d33; --err:#b3261e; --line:#d9dce1; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --card:#1f2228; --fg:#e8e9ec; --muted:#9aa0aa; --acc:#6b9bff; --ok:#4cc27a; --err:#ff8a80; --line:#363a42; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
-  main { max-width:760px; margin:0 auto; padding:24px 16px 64px; }
-  h1 { font-size:22px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 20px; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:14px; }
-  section.off { opacity:.5; pointer-events:none; }
-  h2 { font-size:16px; margin:0 0 10px; }
-  label { display:block; font-weight:600; margin:10px 0 4px; }
-  input, select { width:100%; box-sizing:border-box; padding:8px 10px; font:inherit; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; }
-  .row { display:flex; gap:8px; } .row input { flex:1; } .row button { white-space:nowrap; }
-  button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
-  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); font-weight:600; }
-  button:disabled { opacity:.5; cursor:default; }
-  .hint { color:var(--muted); font-size:13px; margin:4px 0 0; }
-  .ok { color:var(--ok); } .err { color:var(--err); }
-  pre { white-space:pre-wrap; background:transparent; margin:8px 0 0; font:13px/1.45 ui-monospace, monospace; }
+  :root { --bg:#f4f5f8; --card:#fff; --ink:#1b1d23; --mute:#667085; --line:#d9dce3; --accent:#2c6bed; --accent-ink:#fff;
+          --ok:#12805c; --okbg:#e6f6ef; --warn:#8a5a00; --warnbg:#fff4d6; --bad:#b42318; --badbg:#fde8e6; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1d2027; --ink:#eceef3; --mute:#9aa1b0; --line:#323744; --accent:#6c9bff; --accent-ink:#0d1117;
+          --ok:#5fd3a2; --okbg:#12302a; --warn:#f3c969; --warnbg:#3a2f12; --bad:#ff9189; --badbg:#3b1c1a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 80px; }
+  header.top { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; margin-bottom:18px; }
+  h1 { font-size:22px; margin:0 0 2px; } .sub { color:var(--mute); margin:0; }
+  .tools { display:flex; gap:8px; flex:none; align-items:center; }
+  .pop { position:relative; }
+  button.tool { display:inline-flex; gap:7px; align-items:center; padding:6px 10px; border-radius:99px; }
+  button.tool svg.clock { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; }
+  .caret { font-size:10px; color:var(--mute); }
+  .flag { display:inline-block; width:22px; height:15px; border-radius:3px; overflow:hidden; box-shadow:0 0 0 1px rgba(128,128,128,.45); flex:none; line-height:0; }
+  .flag svg { width:100%; height:100%; display:block; }
+  .popover { position:absolute; inset-inline-end:0; top:calc(100% + 6px); z-index:10; background:var(--card); border:1px solid var(--line); border-radius:12px;
+             box-shadow:0 8px 28px rgba(0,0,0,.22); padding:8px; min-width:230px; max-width:min(360px, 92vw); }
+  .popover ul { list-style:none; margin:6px 0 0; padding:0; max-height:300px; overflow:auto; }
+  .popover li button { width:100%; text-align:start; border:0; background:none; border-radius:8px; display:flex; gap:10px; align-items:center; padding:7px 8px; }
+  .popover li button:hover, .popover li button:focus-visible { background:color-mix(in srgb, var(--accent) 12%, transparent); outline:none; }
+  .popover li button[aria-selected=true] { font-weight:600; background:color-mix(in srgb, var(--accent) 18%, transparent); }
+  .popover .off { margin-inline-start:auto; color:var(--mute); font-size:12px; white-space:nowrap; direction:ltr; }
+  .popover .tzname { direction:ltr; unicode-bidi:isolate; }
+  .popover .link { display:block; width:100%; text-align:start; padding:6px 8px; margin-top:4px; }
+  .popover .small { margin:8px 4px 2px; }
+  #tzPop { width:340px; }
+  [dir=ltr] { unicode-bidi:isolate; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:14px 0; }
+  .card.off { opacity:.5; pointer-events:none; }
+  .card h2 { font-size:16px; margin:0 0 10px; display:flex; gap:10px; align-items:center; }
+  .num { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--accent); color:var(--accent-ink); font-size:13px; font-weight:600; }
+  .done .num { background:var(--ok); }
+  label { display:block; font-size:13px; color:var(--mute); margin:10px 0 4px; }
+  input[type=text], input[type=password], select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
+  .row { display:flex; gap:8px; align-items:center; } .row > input, .row > select { flex:1; min-width:0; }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.link { border:0; background:none; color:var(--accent); padding:2px 6px; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:16px; text-align:center; color:var(--mute); transition:.15s; }
+  .drop.over { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent); color:var(--ink); }
+  .msg { padding:8px 12px; border-radius:8px; margin:10px 0 0; font-size:14px; }
+  .msg.bad { background:var(--badbg); color:var(--bad); } .msg.ok { background:var(--okbg); color:var(--ok); } .msg.warn { background:var(--warnbg); color:var(--warn); }
+  .chat { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:10px 0; }
+  .chat.excluded { opacity:.55; }
+  .chat .head { display:flex; gap:10px; align-items:flex-start; }
+  .chat .title { font-weight:600; } .chat .meta { color:var(--mute); font-size:13px; }
+  .grow { flex:1; min-width:0; }
+  .target { margin-top:10px; display:grid; gap:8px; }
+  .opt { display:grid; grid-template-columns:auto 1fr; gap:8px; align-items:start; }
+  .opt .body { display:grid; gap:6px; }
+  .badge { display:inline-block; font-size:12px; padding:1px 8px; border-radius:99px; margin-inline-start:6px; }
+  .badge.strong { background:var(--okbg); color:var(--ok); } .badge.weak { background:var(--warnbg); color:var(--warn); }
+  .preview { margin-top:10px; font-size:13px; color:var(--mute); }
+  .preview b { color:var(--ink); } .preview .bad { color:var(--bad); }
+  details { margin-top:10px; } summary { cursor:pointer; color:var(--mute); font-size:13px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; } @media (max-width:560px) { .grid2 { grid-template-columns:1fr; } }
+  .small { font-size:13px; color:var(--mute); }
+  ul.res { margin:8px 0 0; padding-inline-start:20px; }
+  .spin { display:inline-block; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r .8s linear infinite; vertical-align:-2px; margin-inline-end:6px; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  footer { color:var(--mute); font-size:12px; margin-top:24px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Signal Chat Importer</h1>
-  <p class="sub">Moves a chat from another messenger into a local Signal backup. Everything runs on this computer, nothing is uploaded. Your original backup is never modified. Unofficial - not affiliated with Signal, Meta or Telegram.</p>
-
-  <section id="s1">
-    <h2>1 · Signal backup</h2>
-    <label for="backup">Backup folder</label>
-    <div class="row"><input id="backup" placeholder=".../SignalBackups"><button id="pickBackup" type="button">Browse…</button></div>
-    <label for="key">Recovery key (64 characters)</label>
-    <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="exactly as Signal shows it">
-    <p class="hint">Signal's app shows some characters ambiguously (<code>=</code> instead of 0, <code>#</code> instead of o). This program converts them for you.</p>
-    <p><button id="readBackup" class="primary" type="button">Read backup</button> <span id="s1msg"></span></p>
-  </section>
-
-  <section id="s2" class="off">
-    <h2>2 · Target chat in Signal</h2>
-    <select id="chat"></select>
-    <p class="hint">The messages are inserted into this existing Signal chat.</p>
-  </section>
-
-  <section id="s3" class="off">
-    <h2>3 · Chat export</h2>
-    <label for="src">Source</label>
-    <select id="src"></select>
-    <label for="exp">Export (ZIP file or extracted folder)</label>
-    <div class="row"><input id="exp" placeholder=".../WhatsApp Chat - Name.zip"><button id="pickExp" type="button">Browse…</button></div>
-    <p><button id="readExp" type="button">Check export</button> <span id="s3msg"></span></p>
-    <div id="expInfo" hidden>
-      <label for="me">Who are you in this chat?</label>
-      <select id="me"></select>
-      <label for="tz">Time zone of the timestamps</label>
-      <input id="tz" value="Europe/Berlin">
-      <p class="hint">Most exports do not store a time zone.</p>
-      <label for="stickers">Stickers</label>
-      <select id="stickers"><option value="sticker">As Signal sticker messages (experimental)</option><option value="image">As plain images</option></select>
-      <pre id="counts"></pre>
+  <header class="top">
+    <div>
+      <h1>Signal Chat Importer</h1>
+      <p class="sub" data-i18n-html="app.sub"></p>
     </div>
+    <div class="tools">
+      <div class="pop">
+        <button class="tool" id="tzBtn" type="button" aria-haspopup="dialog" aria-expanded="false">
+          <svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.2V8l2.6 1.6"/></svg>
+          <span id="tzLabel" dir="ltr"></span><span class="caret">▾</span>
+        </button>
+        <div class="popover" id="tzPop" role="dialog" hidden>
+          <label for="tzSearch" id="tzTitle" style="margin-top:2px"></label>
+          <input type="text" id="tzSearch" dir="ltr" spellcheck="false" autocomplete="off">
+          <button type="button" class="link" id="tzComputer"></button>
+          <ul id="tzList" role="listbox"></ul>
+          <p class="small" id="tzNote"></p>
+        </div>
+      </div>
+      <div class="pop">
+        <button class="tool" id="langBtn" type="button" aria-haspopup="listbox" aria-expanded="false">
+          <span class="flag" id="langFlag"></span><span class="caret">▾</span>
+        </button>
+        <div class="popover" id="langPop" hidden><ul id="langList" role="listbox"></ul></div>
+      </div>
+    </div>
+  </header>
+
+  <section class="card" id="c1">
+    <h2><span class="num">1</span> <span data-i18n="step1.title"></span></h2>
+    <div id="dropBackup" class="drop" data-i18n-html="step1.drop"></div>
+    <label for="bpath" data-i18n="step1.folder"></label>
+    <div class="row"><input type="text" id="bpath" dir="ltr" placeholder="/path/to/SignalBackups" spellcheck="false"><button id="bBrowse" hidden data-i18n="browse"></button></div>
+    <label for="bkey" data-i18n="step1.key"></label>
+    <div class="row"><input type="password" id="bkey" dir="ltr" autocomplete="off" spellcheck="false"><button id="bShow" type="button"></button></div>
+    <p class="small" data-i18n="step1.keyNote"></p>
+    <div class="row" style="margin-top:8px"><button class="primary" id="bOpen" data-i18n="step1.open"></button><span id="bStatus" class="small"></span></div>
+    <div id="bMsg"></div>
   </section>
 
-  <section id="s4" class="off">
-    <h2>4 · Create the new backup</h2>
-    <label for="out">Output folder (new or empty)</label>
-    <div class="row"><input id="out" placeholder=".../result"><button id="pickOut" type="button">Browse…</button></div>
-    <p><button id="run" class="primary" type="button">Insert chat</button> <span id="s4msg"></span></p>
-    <pre id="result"></pre>
+  <section class="card off" id="c2">
+    <h2><span class="num">2</span> <span data-i18n="step2.title"></span></h2>
+    <div id="dropExp" class="drop" data-i18n="step2.drop"></div>
+    <div class="row" style="margin-top:8px" id="expBtns" hidden><button id="eAddZip" data-i18n="step2.addZip"></button><button id="eAddDir" data-i18n="step2.addDir"></button></div>
+    <div id="eMsg"></div>
+    <div id="list"></div>
+    <details><summary data-i18n="options"></summary>
+      <div class="grid2">
+        <div><label for="stk" data-i18n="stickers"></label><select id="stk"><option value="sticker" data-i18n="stickers.signal"></option><option value="image" data-i18n="stickers.image"></option></select></div>
+      </div>
+      <p class="small" data-i18n="options.note"></p>
+    </details>
   </section>
+
+  <section class="card off" id="c3">
+    <h2><span class="num">3</span> <span data-i18n="step3.title"></span></h2>
+    <label for="opath" data-i18n="step3.out"></label>
+    <div class="row"><input type="text" id="opath" dir="ltr" placeholder="/path/to/new-folder" spellcheck="false"><button id="oBrowse" hidden data-i18n="browse"></button></div>
+    <div id="sum" class="small" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:10px"><button class="primary" id="go" disabled data-i18n="step3.create"></button><span id="gStatus" class="small"></span></div>
+    <div id="gMsg"></div>
+  </section>
+
+  <footer data-i18n="footer"></footer>
 </main>
+
+<script>/*__FLAGS__*/</script>
+<script>/*__I18N__*/</script>
 <script>
-const T = '__TOKEN__';
+const TOKEN = '__TOKEN__', PICKER = '__PICKER__' === 'true';
 const $ = (id) => document.getElementById(id);
+const { LANGS, T } = globalThis.I18N;
+const S = { backup: null, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null };
+const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+// ---------- language ----------
+const t = (key, p = {}) => (T[S.lang]?.[key] ?? T.en[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => (p[k] ?? m));
+const langOf = (code) => LANGS.find((l) => l.code === code) ?? LANGS[0];
+const detectLang = () => { for (const l of navigator.languages ?? [navigator.language]) { const c = String(l).toLowerCase().split('-')[0]; if (T[c]) return c; } return 'en'; };
+/** A server error in the chosen language (falls back to the English text the server sent). */
+const errText = (e) => (e.code && (T[S.lang]['err.' + e.code] || T.en['err.' + e.code]) ? t('err.' + e.code, e.params ?? {}) : (e.message ?? e.error ?? String(e)));
+
 async function api(path, body) {
-  const r = await fetch(path, { method: 'POST', headers: { 'x-token': T, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch(path, { method: 'POST', headers: { 'x-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error || 'Unknown error');
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { code: j.code, params: j.params });
   return j;
 }
-const say = (id, text, cls = '') => { $(id).textContent = text; $(id).className = cls; };
-const enable = (id, on = true) => $(id).classList.toggle('off', !on);
-// Names come from foreign files: never insert them as HTML, and make invisible names readable.
-const visible = (name) => (/[^\s⠀‎‏‪-‮]/.test(name) ? name : '(invisible name)');
-function fill(select, items) { select.replaceChildren(...items.map(({ value, label, selected }) => { const o = document.createElement('option'); o.value = value; o.textContent = label; o.selected = !!selected; return o; })); }
-for (const [btn, input, kind] of [['pickBackup', 'backup', 'folder'], ['pickExp', 'exp', 'zip'], ['pickOut', 'out', 'folder']]) {
-  $(btn).onclick = async () => { try { const r = await api('/api/pick', { kind }); if (r.path) $(input).value = r.path; } catch (e) { alert(e.message); } };
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
 }
-api('/api/sources', {}).then((r) => fill($('src'), [{ value: 'auto', label: 'Detect automatically' }, ...r.sources.map((s) => ({ value: s.id, label: s.label }))]));
-$('readBackup').onclick = async () => {
-  say('s1msg', 'Reading…'); enable('s2', false); enable('s3', false); enable('s4', false);
-  try {
-    const r = await api('/api/inspect', { backupPath: $('backup').value.trim(), key: $('key').value });
-    fill($('chat'), r.chats.map((c) => ({ value: c.chatId, label: `${visible(c.recipient.name)} (${c.messageCount} messages)` })));
-    say('s1msg', `✓ Valid - snapshot ${r.snapshot}, ${r.chats.length} chats`, 'ok'); enable('s2'); enable('s3');
-  } catch (e) { say('s1msg', e.message, 'err'); }
+const visible = (s, blank) => { const x = (s ?? '').replace(/[‎‏؜‪-‮⁦-⁩]/g, ''); return x.replace(/[\s⠀]/g, '') ? x : (blank ?? t('card.noName')); };
+
+// Messages that must be repainted when the language changes: element -> function that builds its content.
+const boxes = new Map();
+function paintBox(el) { el.replaceChildren(); const b = boxes.get(el); const n = b?.(); if (n) el.append(n); }
+function box(el, builder) { if (builder) boxes.set(el, builder); else boxes.delete(el); paintBox(el); }
+const note = (kind, text) => h('div', { class: 'msg ' + kind }, text);
+const spin = (text) => h('span', {}, h('span', { class: 'spin' }), text);
+
+const fmtDate = (ms) => {
+  if (ms == null) return '?';
+  try { return new Intl.DateTimeFormat(langOf(S.lang).locale, { year: 'numeric', month: 'short', day: 'numeric', timeZone: S.tz || undefined }).format(new Date(ms)); }
+  catch { return new Date(ms).toISOString().slice(0, 10); }
 };
-$('readExp').onclick = async () => {
-  say('s3msg', 'Checking…'); $('expInfo').hidden = true; enable('s4', false);
+const KINDS = ['text', 'attachment', 'contact', 'poll', 'call', 'deleted'];
+const addedCount = (st) => KINDS.reduce((n, k) => n + (st[k] ?? 0), 0);
+const describeStats = (st) => KINDS.filter((k) => st[k]).map((k) => `${t('kind.' + k)}: ${st[k]}`).join(' · ');
+const why = (reason, detail, isGroup) => (isGroup ? t('why.group') : reason === 'number' ? t('why.number', { number: detail }) : reason === 'partial' ? t('why.partial') : reason === 'only' ? t('why.only') : t('why.name'));
+
+function applyStatic() {
+  const l = langOf(S.lang);
+  document.documentElement.lang = l.locale; document.documentElement.dir = l.rtl ? 'rtl' : 'ltr';
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-html]')) el.innerHTML = t(el.dataset.i18nHtml); // texts of this program only, never user data
+  $('bShow').textContent = t($('bkey').type === 'password' ? 'step1.show' : 'step1.hide');
+  $('langFlag').innerHTML = globalThis.FLAGS[S.lang]; $('langBtn').title = `${t('lang.title')}: ${l.name}`;
+  $('tzBtn').title = t('tz.title'); $('tzTitle').textContent = t('tz.title'); $('tzSearch').placeholder = t('tz.search'); $('tzNote').textContent = t('tz.note');
+  $('tzComputer').textContent = t('tz.computer', { zone: SYSTEM_TZ });
+  $('tzLabel').textContent = S.tz;
+  boxes.forEach((_, el) => paintBox(el));
+  render(); updatePreview();
+}
+function setLang(code, save = true) {
+  S.lang = T[code] ? code : 'en'; applyStatic(); buildLangList();
+  if (save) api('/api/prefs/set', { lang: S.lang }).catch(() => {});
+}
+
+// ---------- pop-overs: language and time zone ----------
+const pops = [['tzBtn', 'tzPop'], ['langBtn', 'langPop']];
+function closePops(except) { for (const [b, p] of pops) if (p !== except) { $(p).hidden = true; $(b).setAttribute('aria-expanded', 'false'); } }
+function togglePop(btn, pop, onOpen) {
+  const open = $(pop).hidden; closePops(open ? pop : null);
+  $(pop).hidden = !open; $(btn).setAttribute('aria-expanded', String(open));
+  if (open) onOpen?.();
+}
+document.addEventListener('click', (e) => { if (!e.target.closest('.pop')) closePops(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); } });
+
+function buildLangList() {
+  $('langList').replaceChildren(...LANGS.map((l) => h('li', {}, h('button', { type: 'button', role: 'option', 'aria-selected': String(l.code === S.lang), lang: l.locale, dir: l.rtl ? 'rtl' : 'ltr',
+    onclick: () => { closePops(); setLang(l.code); } }, h('span', { class: 'flag', innerHTML: '' }), l.name))));
+  [...$('langList').querySelectorAll('.flag')].forEach((el, i) => { el.innerHTML = globalThis.FLAGS[LANGS[i].code]; });
+}
+$('langBtn').onclick = () => togglePop('langBtn', 'langPop', () => $('langList').querySelector('[aria-selected=true]')?.focus());
+
+const ZONES = (() => {
+  const z = new Set(typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['Europe/Berlin', 'Europe/London', 'America/New_York', 'Asia/Tokyo']);
+  // The browser lists some places under their old names (Asia/Calcutta, Europe/Kiev ...); the current names are added so they can be found.
+  for (const alias of ['UTC', SYSTEM_TZ, 'Asia/Kolkata', 'Asia/Kathmandu', 'Europe/Kyiv', 'Asia/Ho_Chi_Minh', 'Asia/Yangon', 'Pacific/Kanton', 'Atlantic/Faroe', 'America/Nuuk', 'America/Argentina/Buenos_Aires', 'Pacific/Chuuk']) {
+    try { new Intl.DateTimeFormat('en-US', { timeZone: alias }); z.add(alias); } catch { /* not known to this browser */ }
+  }
+  return [...z].sort((a, b) => a.localeCompare(b));
+})();
+const offsetCache = new Map();
+function offsetLabel(zone) {
+  if (offsetCache.has(zone)) return offsetCache.get(zone);
+  let v = '';
   try {
-    const r = await api('/api/export', { exportPath: $('exp').value.trim(), source: $('src').value, tz: $('tz').value });
-    fill($('me'), r.senders.map((s) => ({ value: s, label: visible(s), selected: s === r.me })));
-    const label = { text: 'texts', attachment: 'attachments', call: 'calls', deleted: 'deleted', empty: 'empty (skipped)', system: 'system lines (skipped)' };
-    $('counts').textContent = `Source: ${r.source}\n` + Object.entries(r.counts).map(([a, n]) => `${n} ${label[a] ?? a}`).join(' · ') + (r.warnings.length ? '\n⚠ ' + r.warnings.join('\n⚠ ') : '');
-    $('expInfo').hidden = false; say('s3msg', '✓ Export read', 'ok'); enable('s4');
-  } catch (e) { say('s3msg', e.message, 'err'); }
-};
-$('run').onclick = async () => {
-  $('run').disabled = true; say('s4msg', 'Working… (many media files can take a while)'); $('result').textContent = '';
+    const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(new Date()).find((x) => x.type === 'timeZoneName')?.value ?? '';
+    v = part.replace('GMT', 'UTC'); if (v === 'UTC') v = 'UTC+00:00';
+  } catch { /* shown without offset */ }
+  offsetCache.set(zone, v); return v;
+}
+function buildTzList() {
+  const q = $('tzSearch').value.trim().toLowerCase().replace(/\s+/g, '_');
+  const list = ZONES.filter((z) => !q || z.toLowerCase().includes(q));
+  $('tzList').replaceChildren(...(list.length ? list.map((z) => h('li', {}, h('button', { type: 'button', role: 'option', 'aria-selected': String(z === S.tz), onclick: () => chooseTz(z) },
+    h('span', { class: 'tzname' }, z), h('span', { class: 'off' }, offsetLabel(z))))) : [h('li', { class: 'small', style: 'padding:8px' }, t('tz.none'))]));
+  $('tzList').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+}
+$('tzBtn').onclick = () => togglePop('tzBtn', 'tzPop', () => { $('tzSearch').value = ''; buildTzList(); $('tzSearch').focus(); });
+$('tzSearch').oninput = buildTzList;
+$('tzComputer').onclick = () => chooseTz(SYSTEM_TZ);
+async function chooseTz(zone) {
+  closePops();
+  if (zone === S.tz) return;
+  S.tz = zone; $('tzLabel').textContent = zone;
+  api('/api/prefs/set', { tz: zone }).catch(() => {});
+  // dates and the preview depend on the zone: read every export again with it
+  for (const it of S.items) {
+    try { const r = await api('/api/exports/settings', { id: it.id, me: it.me, tz: S.tz }); Object.assign(it, { counts: r.counts, firstTs: r.firstTs, lastTs: r.lastTs }); } catch { /* keep old values */ }
+  }
+  render(); schedulePlan();
+}
+
+// ---------- drag & drop (works with the desktop app and, with limits, in a browser) ----------
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+function dropZone(el, onPaths) {
+  el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('over'); });
+  el.addEventListener('dragleave', () => el.classList.remove('over'));
+  el.addEventListener('drop', async (e) => {
+    e.preventDefault(); el.classList.remove('over');
+    const files = [...e.dataTransfer.files];
+    const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    onPaths(files, entries);
+  });
+}
+const realPath = (f) => (window.signalImporter?.pathForFile ? window.signalImporter.pathForFile(f) : '');
+
+dropZone($('dropBackup'), (files) => {
+  const p = files[0] && realPath(files[0]);
+  if (p) { $('bpath').value = p; $('bkey').focus(); }
+  else box($('bMsg'), () => note('warn', t('step1.browserDrop')));
+});
+dropZone($('dropExp'), async (files, entries) => {
+  if (!S.backup) return box($('eMsg'), () => note('warn', t('step2.openFirst')));
+  const paths = [];
+  for (const [i, f] of files.entries()) {
+    const p = realPath(f);
+    if (p) { paths.push(p); continue; }
+    if (entries[i]?.isDirectory) { box($('eMsg'), () => note('warn', t('step2.browserFolder'))); continue; }
+    if (!/\.zip$/i.test(f.name)) { box($('eMsg'), () => note('warn', t('step2.needZip', { name: f.name }))); continue; }
+    box($('eMsg'), () => note('ok', t('step2.readingFile', { name: f.name })));
+    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-token': TOKEN }, body: f });
+    const j = await r.json(); if (!r.ok) { box($('eMsg'), () => note('bad', j.error)); continue; }
+    paths.push(j.path);
+  }
+  if (paths.length) addExports(paths);
+});
+
+// ---------- step 1: backup ----------
+if (PICKER) { for (const id of ['bBrowse', 'oBrowse']) $(id).hidden = false; $('expBtns').hidden = false; }
+async function pick(kind, input) { try { const r = await api('/api/pick', { kind }); if (r.path) input.value = r.path; } catch (e) { box($('bMsg'), () => note('bad', errText(e))); } }
+$('bBrowse').onclick = () => pick('backup', $('bpath'));
+$('oBrowse').onclick = () => pick('out', $('opath'));
+$('bShow').onclick = () => { const k = $('bkey'); k.type = k.type === 'password' ? 'text' : 'password'; $('bShow').textContent = t(k.type === 'password' ? 'step1.show' : 'step1.hide'); };
+$('bOpen').onclick = async () => {
+  box($('bMsg')); box($('bStatus'), () => spin(t('step1.reading'))); $('bOpen').disabled = true;
   try {
-    const r = await api('/api/import', { backupPath: $('backup').value.trim(), key: $('key').value, exportPath: $('exp').value.trim(), source: $('src').value, chatId: $('chat').value, me: $('me').value, tz: $('tz').value, stickers: $('stickers').value, outPath: $('out').value.trim() });
-    const good = r.validation.ok && r.verification.problems.length === 0;
-    say('s4msg', good ? '✓ Done and verified' : '✗ Verification failed', good ? 'ok' : 'err');
-    const s = r.stats;
-    $('result').textContent = `Inserted: ${s.text} texts, ${s.attachment} attachments, ${s.call} calls, ${s.deleted} deleted messages.\nSkipped: ${s.skippedExisting} already present, ${s.skippedOther} other.\nSignal validation: ${r.validation.ok ? 'passed' : r.validation.error}\nAttachment cross-check: ${r.verification.checkedAttachments} checked, ${r.verification.problems.length} problems.\n` + (r.warnings.length ? '⚠ ' + r.warnings.join('\n⚠ ') + '\n' : '') + `\nThe new backup is in:\n${r.outSnapshot.replace(/[\\/][^\\/]+$/, '')}\n\nIn Signal: restore from backup and choose this "SignalBackups" folder.`;
-  } catch (e) { say('s4msg', e.message, 'err'); }
-  $('run').disabled = false;
+    const r = await api('/api/backup', { path: $('bpath').value.trim(), key: $('bkey').value });
+    S.backup = r; $('c1').classList.add('done'); $('c2').classList.remove('off');
+    const groups = r.chats.filter((c) => c.type === 'group').length, n = r.chats.length - groups;
+    box($('bMsg'), () => note('ok', t('step1.opened', { snapshot: r.snapshot, chats: n, groups })));
+    for (const v of r.exports) { const it = S.items.find((i) => i.id === v.id); if (it) { it.suggestion = v.suggestion; applyDefault(it); } }
+    render(); schedulePlan();
+  } catch (e) { S.backup = null; $('c1').classList.remove('done'); box($('bMsg'), () => note('bad', errText(e))); }
+  box($('bStatus')); $('bOpen').disabled = false;
 };
+
+// ---------- step 2: exports ----------
+$('eAddZip').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exports' }); if (r.path?.length) addExports(r.path); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
+$('eAddDir').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exportFolder' }); if (r.path) addExports([r.path]); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
+async function addExports(paths) {
+  box($('eMsg'), () => note('ok', t('step2.reading')));
+  try {
+    const r = await api('/api/exports/add', { paths, tz: S.tz });
+    for (const v of r.added) { const it = { ...v, include: true, me: v.me ?? '' }; applyDefault(it); linkSameChat(it); S.items.push(it); }
+    box($('eMsg'), r.failed.length ? () => note('bad', r.failed.map((f) => `${f.path}: ${errText(f)}`).join('\n')) : null);
+    render(); schedulePlan();
+  } catch (e) { box($('eMsg'), () => note('bad', errText(e))); }
+}
+/** Pick the starting choice: a suggested existing chat if there is one, otherwise a new chat. */
+function applyDefault(it) {
+  it.mode = it.isGroup || it.suggestion ? 'existing' : 'new'; // a Signal group cannot be created from a backup file
+  it.chatId = it.suggestion?.chatId ?? '';
+  it.name = it.name ?? it.defaults.name; it.phone = it.phone ?? it.defaults.phone;
+  it.mapping = it.mapping ?? {}; it.mapHints = it.mapHints ?? {};
+  if (it.isGroup && it.chatId) loadMapping(it);
+}
+/** Group export: suggest which member of the Signal group each sender is. */
+async function loadMapping(it) {
+  if (!it.isGroup || !it.chatId || !S.backup) return;
+  try {
+    const r = await api('/api/exports/members', { id: it.id, chatId: it.chatId, me: it.me });
+    for (const [sender, v] of Object.entries(r.suggestions)) if (!it.mapping[sender]) { it.mapping[sender] = v.id; it.mapHints[sender] = { reason: v.reason, detail: v.detail }; }
+    render(); schedulePlan();
+  } catch { /* the user can still choose by hand */ }
+}
+const partnersOf = (it) => it.senders.filter((n) => n !== it.me);
+/** Another export of the same chat (same phone number or same name)? Then it gets the same target, so the exports are merged. */
+function linkSameChat(it) {
+  const norm = (x) => (x ?? '').normalize('NFKD').replace(/[̀-ͯـً-ٟ\s‎‏؜⠀]/g, '').toLowerCase();
+  const other = S.items.find((o) => o.isGroup === it.isGroup && o.include && (norm(o.title) === norm(it.title) || o.phones.some((p) => it.phones.includes(p))));
+  if (!other) return;
+  Object.assign(it, { mode: other.mode, chatId: other.chatId, name: other.name, phone: other.phone, me: it.me || other.me, mergedWith: other.fileName, mapping: { ...other.mapping } });
+}
+const chatLabel = (c) => t('card.chatLabel', { name: (c.type === 'self' ? t('card.noteToSelf') : visible(c.name)) + (c.e164 && c.type !== 'self' ? ' (' + c.e164 + ')' : ''), n: c.messageCount });
+
+function render() {
+  const list = $('list'); list.replaceChildren();
+  const allChats = S.backup?.chats ?? [];
+  for (const it of S.items) {
+    const chats = allChats.filter((c) => (c.type === 'group') === !!it.isGroup);
+    const c = h('div', { class: 'chat' + (it.include ? '' : ' excluded') });
+    const counts = describeStats(it.counts);
+    c.append(h('div', { class: 'head' },
+      h('input', { type: 'checkbox', checked: it.include, title: t('card.include'), onchange: (e) => { it.include = e.target.checked; render(); schedulePlan(); } }),
+      h('div', { class: 'grow' }, h('div', { class: 'title', dir: 'auto' }, visible(it.title), it.isGroup ? h('span', { class: 'badge strong' }, t('card.group')) : null),
+        h('div', { class: 'meta' }, `${it.source} · ${counts} · ${fmtDate(it.firstTs)} – ${fmtDate(it.lastTs)}`)),
+      h('button', { class: 'link', onclick: async () => { await api('/api/exports/remove', { id: it.id }); S.items = S.items.filter((x) => x !== it); render(); schedulePlan(); } }, t('card.remove'))));
+    if (it.include) {
+      const meSel = h('select', { onchange: (e) => { it.me = e.target.value; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); loadMapping(it); } },
+        !it.me ? h('option', { value: '' }, t('card.choose')) : null,
+        it.senders.map((s) => h('option', { value: s, selected: s === it.me }, visible(s, t('card.meBlank')))));
+      c.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'small' }, t('card.me')), meSel));
+      const sel = h('select', { onchange: (e) => { it.chatId = e.target.value; it.mode = 'existing'; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); loadMapping(it); } },
+        h('option', { value: '' }, it.isGroup ? t('card.chooseGroup') : t('card.chooseChat')),
+        chats.map((x) => h('option', { value: x.chatId, selected: String(x.chatId) === String(it.chatId) }, (String(x.chatId) === String(it.suggestion?.chatId) ? '★ ' : '') + chatLabel(x))));
+      const sug = it.suggestion && String(it.suggestion.chatId) === String(it.chatId)
+        ? h('span', { class: 'badge ' + (it.suggestion.reason === 'partial' ? 'weak' : 'strong') }, t('card.suggested', { why: why(it.suggestion.reason, it.suggestion.detail, it.isGroup) })) : null;
+      const radio = (mode) => h('input', { type: 'radio', name: 'm' + it.id, checked: it.mode === mode, onchange: () => { it.mode = mode; render(); schedulePlan(); } });
+      if (it.isGroup) {
+        const group = chats.find((x) => String(x.chatId) === String(it.chatId));
+        c.append(h('div', { class: 'target' },
+          h('div', {}, t('card.addGroup'), sug), sel,
+          chats.length ? null : h('div', { class: 'msg warn' }, t('card.noGroup')),
+          group ? h('div', { class: 'small' }, t('card.whichMember')) : null,
+          group ? partnersOf(it).map((sender) => h('div', { class: 'row' },
+            h('span', { class: 'small', style: 'min-width:35%', dir: 'auto' }, visible(sender)),
+            h('select', { onchange: (e) => { it.mapping[sender] = e.target.value; schedulePlan(); } },
+              h('option', { value: '' }, t('card.chooseMember')),
+              (group.members ?? []).map((m) => h('option', { value: m.id, selected: String(m.id) === String(it.mapping[sender]) }, visible(m.name) + (m.e164 ? ` (${m.e164})` : ''))),
+            ),
+            it.mapHints[sender] && it.mapping[sender] ? h('span', { class: 'badge strong' }, why(it.mapHints[sender].reason, it.mapHints[sender].detail, false)) : null)) : null,
+          group && !(group.members ?? []).length ? h('div', { class: 'msg warn' }, t('card.noMembers')) : null));
+      } else c.append(h('div', { class: 'target' },
+        h('div', { class: 'opt' }, radio('existing'), h('div', { class: 'body' }, h('div', {}, t('card.addExisting'), sug), it.mode === 'existing' ? sel : null)),
+        h('div', { class: 'opt' }, radio('new'), h('div', { class: 'body' }, h('div', {}, t('card.createNew')),
+          it.mode === 'new' ? h('div', { class: 'grid2' },
+            h('input', { type: 'text', dir: 'auto', value: it.name, placeholder: t('card.namePh'), oninput: (e) => { it.name = e.target.value; schedulePlan(); } }),
+            h('input', { type: 'text', dir: 'ltr', value: it.phone, placeholder: t('card.phonePh'), oninput: (e) => { it.phone = e.target.value; schedulePlan(); } })) : null,
+          it.mode === 'new' ? h('div', { class: 'small' }, t('card.newNote')) : null))));
+      if (it.mergedWith) c.append(h('div', { class: 'msg ok' }, t('card.merged', { other: it.mergedWith })));
+      c.append(h('div', { class: 'preview', id: 'pv' + it.id }, ''));
+    }
+    list.append(c);
+  }
+  updatePreview();
+}
+
+// ---------- preview (what would be imported, what is a duplicate) ----------
+const jobsOf = () => S.items.filter((i) => i.include).map((i) => ({
+  id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, isGroup: !!i.isGroup,
+  unmapped: i.isGroup ? partnersOf(i).filter((n) => !i.mapping[n]) : [],
+  target: i.mode === 'existing' ? { mode: 'existing', chatId: i.chatId, mapping: i.isGroup ? i.mapping : undefined } : { mode: 'new', name: i.name, phone: i.phone },
+}));
+function schedulePlan() {
+  clearTimeout(S.planTimer); S.plan = null; updatePreview();
+  const jobs = jobsOf();
+  if (!S.backup || !jobs.length) return;
+  const no = ++S.planNo;
+  S.planTimer = setTimeout(async () => {
+    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady) }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), r }; updatePreview(); } }
+    catch (e) { if (no === S.planNo) { S.plan = { error: e }; updatePreview(); } }
+  }, 350);
+}
+const jobReady = (j) => j.me && !j.unmapped?.length && (j.target.mode === 'existing' ? j.target.chatId : j.target.name?.trim() && j.target.phone?.trim());
+function updatePreview() {
+  const jobs = jobsOf(); let ok = jobs.length > 0 && !!S.backup, newTotal = 0;
+  const byId = new Map();
+  if (S.plan?.r) S.plan.jobs.forEach((j, n) => byId.set(j.id, S.plan.r.results[n]));
+  for (const j of jobs) {
+    const el = $('pv' + j.id); const res = byId.get(j.id);
+    const bad = (text) => { ok = false; el?.replaceChildren(h('span', { class: 'bad' }, text)); };
+    if (!j.me) { bad(t('pv.chooseMe')); continue; }
+    if (j.unmapped?.length && j.target.chatId) { bad(t('pv.chooseMemberFor', { names: j.unmapped.map((x) => visible(x)).join(', ') })); continue; }
+    if (j.target.mode === 'existing' ? !j.target.chatId : !(j.target.name?.trim() && j.target.phone?.trim())) { bad(j.target.mode === 'existing' ? t('pv.chooseChat') : t('pv.needNamePhone')); continue; }
+    if (S.plan?.error) { bad(errText(S.plan.error)); continue; }
+    if (!res) { ok = false; el?.replaceChildren(spin(t('pv.checking'))); continue; }
+    if (!res.ok) { bad(errText(res)); continue; }
+    const st = res.stats, n = addedCount(st); newTotal += n;
+    const parts = [n ? h('span', {}, h('b', {}, t('pv.new', { n })), ` (${describeStats(st)})`) : h('b', {}, t('pv.nothing'))];
+    if (st.skippedExisting) parts.push(' · ' + t('pv.dups', { n: st.skippedExisting }));
+    if (st.pollAsText) parts.push(' · ' + t('pv.pollText', { n: st.pollAsText }));
+    if (res.createdChat) parts.push(' · ' + t('pv.newChatFor', { phone: res.createdChat.phone }));
+    if (res.mergedIntoNewChat) parts.push(' · ' + t('pv.merged'));
+    el?.replaceChildren(...parts);
+  }
+  $('c3').classList.toggle('off', !S.backup || !jobs.length);
+  $('sum').textContent = jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : t('step3.noChats');
+  $('go').disabled = !(ok && newTotal > 0 && $('opath').value.trim()) || S.busy;
+}
+$('opath').oninput = updatePreview; $('stk').onchange = schedulePlan;
+
+// ---------- step 3: run ----------
+function resultNode(r) {
+  const failed = r.results.filter((x) => !x.ok);
+  const out = h('div', { class: 'msg ' + (failed.length ? 'bad' : r.validation?.ok ? 'ok' : 'warn') });
+  if (failed.length) out.append(h('div', {}, t('step3.failedHead')), h('ul', { class: 'res' }, failed.map((f) => h('li', { dir: 'auto' }, `${visible(f.label)}: ${errText(f)}`))));
+  else {
+    out.append(h('div', {}, r.validation?.ok ? t('step3.done') : t('step3.notValid', { error: r.validation?.error })),
+      h('ul', { class: 'res' }, r.results.map((x) => h('li', { dir: 'auto' }, t('step3.line', { label: visible(x.label), target: x.createdChat ? t('step3.newChat') : visible(x.targetName ?? ''), added: addedCount(x.stats), dup: x.stats.skippedExisting })))),
+      h('div', { class: 'small', style: 'margin-top:8px' }, t('step3.integrity', { a: r.verification.checkedAttachments, p: r.verification.problems.length, m: r.newMedia })),
+      h('div', { style: 'margin-top:8px' }, t('step3.output') + ' ', h('code', { dir: 'ltr' }, r.outSnapshot)),
+      h('div', { class: 'small', style: 'margin-top:6px' }, t('step3.restore')));
+    if (r.warnings?.length) out.append(h('ul', { class: 'res', dir: 'auto' }, r.warnings.map((w) => h('li', {}, w))));
+  }
+  return out;
+}
+$('go').onclick = async () => {
+  S.busy = true; $('go').disabled = true; box($('gMsg')); box($('gStatus'), () => spin(t('step3.running')));
+  try {
+    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), outPath: $('opath').value.trim() });
+    box($('gMsg'), () => resultNode(r));
+  } catch (e) { box($('gMsg'), () => note('bad', errText(e))); }
+  S.busy = false; box($('gStatus')); updatePreview();
+};
+
+// ---------- start ----------
+(async () => {
+  let prefs = {}; try { prefs = await api('/api/prefs'); } catch { /* no saved settings */ }
+  S.tz = prefs.tz && ZONES.includes(prefs.tz) ? prefs.tz : SYSTEM_TZ;  // a saved zone this browser does not know falls back to the computer's
+  S.lang = T[prefs.lang] ? prefs.lang : detectLang();
+  buildLangList(); applyStatic();
+})();
 </script>
 </body>
 </html>

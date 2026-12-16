@@ -1,0 +1,45 @@
+// Errors that are shown to the user. Each has a stable `code` and parameters, so the UI can show it in the
+// chosen language; `message` is the English text used by the command line and as a fallback.
+const TEXT = {
+  keyInvalid: () => 'The recovery key is invalid (expected 64 characters).',
+  keyWrong: () => 'HMAC check failed - wrong key or damaged file.',
+  needBackupAndKey: () => 'Please choose the Signal backup and enter the recovery key.',
+  noBackupFound: () => 'No Signal backup found there (looking for a folder that contains "main" and "metadata").',
+  openBackupFirst: () => 'Please open the Signal backup first.',
+  needOutputFolder: () => 'Please choose an output folder.',
+  pickerUnavailable: () => 'The file picker is only available in the desktop app - paste the path instead.',
+  notFound: ({ path }) => `Not found: ${path}`,
+  exportRemoved: () => 'An export was removed - please reload the list.',
+  exportNotFound: () => 'Export not found.',
+  groupNotFound: () => 'Export or Signal group not found.',
+  noExportFound: ({ markers }) => `No supported chat export found (looked for: ${markers}).`,
+  noMessages: () => 'No messages recognized - this does not look like a supported WhatsApp iPhone export (expected lines like "[16.12.26, 14:39:17] Name: text").',
+  noMe: () => 'Could not tell which sender is "me" - please choose it.',
+  newGroup: () => 'A new Signal group cannot be created from a backup file - choose an existing Signal group.',
+  chatMissing: () => 'The selected Signal chat does not exist in this backup.',
+  groupForOneToOne: () => 'This is a group chat in Signal - a one-to-one export cannot be added to it.',
+  oneToOneForGroup: () => 'A group export can only be added to a Signal group chat.',
+  numberExists: ({ digits, name }) => `A chat with +${digits} already exists (${name}) - choose "Add to existing chat".`,
+  chooseMember: ({ sender }) => `Choose which member of the Signal group "${sender}" is.`,
+  noMembers: () => 'This Signal group has no members that are contacts in the backup.',
+  needPhone: () => 'A new chat needs a phone number in international format, e.g. +49 170 1234567.',
+  needName: () => 'A new chat needs a name.',
+  badTimeZone: ({ zone }) => `Unknown time zone "${zone}" - use a name like Europe/Berlin or America/New_York.`,
+};
+
+export const ERROR_CODES = Object.keys(TEXT);
+
+export class UserError extends Error {
+  constructor(code, params = {}) {
+    super(TEXT[code]?.(params) ?? code);
+    this.name = 'UserError';
+    this.code = code;
+    this.params = params;
+  }
+}
+
+/** Throws a UserError if `zone` is not a valid IANA time zone. */
+export function checkTimeZone(zone) {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); } catch { throw new UserError('badTimeZone', { zone }); }
+  return zone;
+}

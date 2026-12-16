@@ -28,3 +28,11 @@ A source turns an export of another messenger into a list of normalized messages
 4. Add tests with **synthetic** data - never commit real chats. Run `npm test`.
 
 Samples of real exports (anonymized!) for formats that are not verified yet are very welcome.
+
+## Translations
+
+The interface texts live in `ui/i18n.js` (one block per language, English is the reference) and the flags in `ui/flags.js`.
+To fix or add a language, copy the English block, translate the values and keep the `{placeholders}` and `<b>` tags exactly
+as they are - `npm test` checks that every language has all keys with the same placeholders. Texts avoid plural forms
+on purpose ("Messages: 3"), so they work in every language. The current translations were written by an AI model and are
+not reviewed by native speakers, so corrections are very welcome.

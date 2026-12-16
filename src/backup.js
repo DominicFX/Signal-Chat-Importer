@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { AccountEntropyPool } from '@signalapp/libsignal-client/dist/AccountKeys.js';
 import { MessageBackupKey, validate, Purpose } from '@signalapp/libsignal-client/dist/MessageBackup.js';
 import { InputStream } from '@signalapp/libsignal-client/dist/io.js';
+import { UserError } from './errors.js';
 import { readVarint, varint, parse, get, getAll } from './protobuf.js';
 
 /**
@@ -20,7 +21,7 @@ export function normalizeKey(shown) {
 export function deriveKeys(snapshotDir, shownKey) {
   const aep = normalizeKey(shownKey);
   if (aep.length !== 64 || !AccountEntropyPool.isValid(aep)) {
-    throw new Error('The recovery key is invalid (expected 64 characters).');
+    throw new UserError('keyInvalid');
   }
   const backupKey = AccountEntropyPool.deriveBackupKey(aep);
   const meta = fs.readFileSync(path.join(snapshotDir, 'metadata'));
@@ -56,7 +57,7 @@ export function readFrames(snapshotDir, mbk) {
   const buf = fs.readFileSync(path.join(snapshotDir, 'main'));
   const mac = buf.subarray(buf.length - 32);
   const calc = crypto.createHmac('sha256', Buffer.from(mbk.hmacKey)).update(buf.subarray(0, buf.length - 32)).digest();
-  if (!crypto.timingSafeEqual(calc, mac)) throw new Error('HMAC check failed - wrong key or damaged file.');
+  if (!crypto.timingSafeEqual(calc, mac)) throw new UserError('keyWrong');
   const d = crypto.createDecipheriv('aes-256-cbc', Buffer.from(mbk.aesKey), buf.subarray(0, 16));
   const plain = zlib.gunzipSync(Buffer.concat([d.update(buf.subarray(16, buf.length - 32)), d.final()]));
   const frames = [];
@@ -117,11 +118,19 @@ export function summarize(frames) {
         const c = parse(contact);
         const name = [str(get(c, 11)), str(get(c, 12))].filter(Boolean).join(' ');
         const e164 = get(c, 4);
-        recipients.set(id, { id, type: 'contact', name: name || (e164 ? `+${e164}` : str(get(c, 3)) || `Contact ${id}`), e164: e164 ? `+${e164}` : null });
+        const given = str(get(c, 11)), family = str(get(c, 12)), username = str(get(c, 3));
+        const aci = get(c, 1);
+        recipients.set(id, {
+          id, type: 'contact', name: name || (e164 ? `+${e164}` : username || `Contact ${id}`), e164: e164 ? `+${e164}` : null,
+          aciHex: aci ? aci.toString('hex') : null,
+          aliases: [name, given, family, username.replace(/\.\d+$/, '')].filter(Boolean),
+        });
       } else if (group) {
-        const g = parse(group);
-        const title = get(parse(get(g, 2) ?? Buffer.alloc(0)), 1);
-        recipients.set(id, { id, type: 'group', name: title ? str(title) : `Group ${id}` });
+        // Group { masterKey = 1, whitelisted = 2, snapshot = 5 { title = 2 { text = 1 }, members = 7 { userId(ACI) = 1, role = 2 } } }
+        const snapshot = parse(get(parse(group), 5) ?? Buffer.alloc(0));
+        const title = get(parse(get(snapshot, 2) ?? Buffer.alloc(0)), 1);
+        const memberAcis = snapshot.filter((x) => x.f === 7).map((x) => get(parse(x.v), 1)?.toString('hex')).filter(Boolean);
+        recipients.set(id, { id, type: 'group', name: title ? str(title) : `Group ${id}`, memberAcis });
       } else if (self) recipients.set(id, { id, type: 'self', name: 'You (Note to Self)' });
       else recipients.set(id, { id, type: 'other', name: `Recipient ${id}` });
     } else if (top.f === 3) {
@@ -133,6 +142,12 @@ export function summarize(frames) {
   for (const raw of frames.slice(1)) {
     const top = parse(raw)[0];
     if (top.f === 4) { const id = get(parse(top.v), 1); items.set(id, (items.get(id) ?? 0) + 1); }
+  }
+  // Members of a group = the contacts of the backup whose account id (ACI) is in the group (you yourself have no contact entry).
+  const byAci = new Map([...recipients.values()].filter((r) => r.aciHex).map((r) => [r.aciHex, r]));
+  for (const r of recipients.values()) {
+    if (r.type !== 'group') continue;
+    r.members = r.memberAcis.map((a) => byAci.get(a)).filter(Boolean).map((m) => ({ id: m.id, name: m.name, e164: m.e164, aliases: m.aliases }));
   }
   return {
     selfId,

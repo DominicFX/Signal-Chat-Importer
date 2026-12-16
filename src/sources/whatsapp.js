@@ -8,9 +8,10 @@
 // German is verified against real exports. English is a best-effort guess from memory and
 // UNTESTED - please send a (anonymized) sample if yours does not work.
 import fs from 'node:fs';
+import { UserError, checkTimeZone } from '../errors.js';
 import path from 'node:path';
 
-const INVISIBLE = /[‎‏‪-‮⁦-⁩﻿]/g;
+const INVISIBLE = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const HEADER = /^\[(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4}), (\d{1,2}):(\d{2})(?::(\d{2}))?\] ([\s\S]*)$/;
 
 export const LOCALES = {
@@ -21,8 +22,14 @@ export const LOCALES = {
     video: 'Videoanruf',
     deletedSelf: /^Du hast diese Nachricht gelöscht\.?$/,
     deletedOther: /^Diese Nachricht wurde gelöscht\.?$/,
+    edited: /\s*<Diese Nachricht wurde bearbeitet\.>\s*$/,
+    // In a group export the system lines ("You created the group ...") are written in the name of the group itself.
+    // Verified: "Du hast die Gruppe ... erstellt", "... das Gruppenbild geändert", "... die Gruppenbeschreibung geändert". The rest is a guess.
+    groupSystem: /^Du (hast die Gruppe|hast das Gruppenbild|hast die Gruppenbeschreibung|hast den Gruppennamen|wurdest (zur|der) Gruppe|hast .+ (hinzugefügt|entfernt))/,
     encryptionNotice: /Ende-zu-Ende-verschlüsselt/,
-    accepted: /entgegengenommen|angenommen|dauer|\d+:\d{2}|\bmin\b|\bsek\b/,
+    poll: { header: /^ABSTIMMUNG:\s*$/, option: /^OPTION: (.*) \((\d+)\s+Stimmen?\)\s*$/ },
+    // "Beendet" = a call that was connected and then ended (an assumption: the export names no duration).
+    accepted: /entgegengenommen|angenommen|beendet|dauer|\d+:\d{2}|\bmin\b|\bsek\b/,
     missed: /keine antwort|verpasst|nicht beantwortet/,
     rejected: /abgelehnt|besetzt|nicht erreichbar|fehlgeschlagen/,
   },
@@ -33,7 +40,10 @@ export const LOCALES = {
     video: 'video call',
     deletedSelf: /^You deleted this message\.?$/,
     deletedOther: /^This message was deleted\.?$/,
+    edited: /\s*<This message was edited\.?>\s*$/,
+    groupSystem: /^You (created group|changed (this group's icon|the group description|the subject)|were added|added .+|removed .+)/,
     encryptionNotice: /end-to-end encrypted/i,
+    poll: { header: /^POLL:\s*$/, option: /^OPTION: (.*) \((\d+)\s+votes?\)\s*$/ },
     accepted: /answered|duration|\d+:\d{2}|\bmin\b|\bsec\b/,
     missed: /no answer|missed|unanswered/,
     rejected: /declined|busy|unavailable|failed/,
@@ -69,9 +79,29 @@ export function zonedToEpochMs(y, mo, d, h, mi, s, tz) {
 export function classifyCall(statusText, incoming, locale = LOCALES.de) {
   const t = statusText.toLowerCase();
   if (locale.accepted.test(t)) return { state: 'ACCEPTED', known: true };
-  if (locale.missed.test(t)) return { state: incoming ? 'MISSED' : 'NOT_ACCEPTED', known: true };
+  // Signal stores an unanswered call as MISSED in both directions (seen in a real Signal backup; it even
+  // turned an imported outgoing NOT_ACCEPTED call into MISSED when restoring).
+  if (locale.missed.test(t)) return { state: 'MISSED', known: true };
   if (locale.rejected.test(t)) return { state: 'NOT_ACCEPTED', known: true };
-  return { state: incoming ? 'MISSED' : 'NOT_ACCEPTED', known: false };
+  return { state: 'MISSED', known: false };
+}
+
+/**
+ * WhatsApp writes a poll as text: "ABSTIMMUNG:", the question, then one "OPTION: text (N Stimmen)" line per option.
+ * Returns null if the text does not have that shape.
+ */
+export function parsePoll(content, locale = LOCALES.de) {
+  const lines = content.split('\n').map((l) => l.trimEnd());
+  if (!locale.poll.header.test(lines[0] ?? '')) return null;
+  const firstOption = lines.findIndex((l, i) => i > 0 && locale.poll.option.test(l));
+  if (firstOption < 2) return null;
+  const options = [];
+  for (const l of lines.slice(firstOption)) {
+    const m = locale.poll.option.exec(l);
+    if (!m) return null;
+    options.push({ text: m[1].trim(), votes: Number(m[2]) });
+  }
+  return { question: lines.slice(1, firstOption).join('\n').trim(), options };
 }
 
 /** Pick the locale whose attachment tags / notices match the text best. */
@@ -91,6 +121,7 @@ function detectLocale(text) {
  * @returns {{messages: object[], senders: string[], me: string|null, warnings: string[]}}
  */
 export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale = null } = {}) {
+  checkTimeZone(timeZone);
   const localeId = locale ?? detectLocale(text);
   const L = LOCALES[localeId];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -103,7 +134,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
   }
 
   const warnings = [];
-  if (!raw.length) throw new Error('No messages recognized - this does not look like a supported WhatsApp iPhone export (expected lines like "[16.12.26, 14:39:17] Name: text").');
+  if (!raw.length) throw new UserError('noMessages');
   if (!L.verified) warnings.push(`The "${localeId}" export language is untested - please check the result carefully.`);
 
   const messages = [];
@@ -119,8 +150,11 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     if (sep < 0 && first.endsWith(':')) { sep = first.length - 1; skip = 1; }
     if (sep < 0) { messages.push({ ts, sender: null, kind: 'system', text: clean(joined).trim() }); continue; }
     const sender = clean(joined.slice(0, sep)).trim();
-    const content = clean(joined.slice(sep + skip)).replace(/^\n/, '').replace(/\n+$/, '');
-    const msg = { ts, sender, kind: 'text', text: content };
+    let content = clean(joined.slice(sep + skip)).replace(/^\n/, '').replace(/\n+$/, '');
+    // WhatsApp appends "<This message was edited.>" to edited messages; it is not part of the text.
+    const wasEdited = L.edited.test(content);
+    if (wasEdited) content = content.replace(L.edited, '');
+    const msg = { ts, sender, kind: 'text', text: content, ...(wasEdited ? { edited: true } : {}) };
     if (content.trim() === '') { msg.kind = 'empty'; warnings.push(`Skipped an empty message from "${sender}" (content not included in the export?).`); }
 
     const att = L.attachment.exec(content);
@@ -137,8 +171,19 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     } else if (L.deletedSelf.test(content.trim()) || L.deletedOther.test(content.trim())) {
       msg.kind = 'deleted';
       msg.selfDeleted = L.deletedSelf.test(content.trim());
+    } else {
+      const poll = parsePoll(content, L);
+      if (poll) { msg.kind = 'poll'; msg.poll = poll; } // msg.text keeps the original text as a fallback
     }
     messages.push(msg);
+  }
+
+  // Group export? Then the encryption notice and all system lines come from a "sender" that is the group's name.
+  let groupName = null;
+  const notice = messages.find((x) => x.sender && L.encryptionNotice.test(x.text));
+  if (notice && messages.some((x) => x.sender === notice.sender && L.groupSystem.test(x.text.trim()))) {
+    groupName = notice.sender;
+    for (const msg of messages) if (msg.sender === groupName) { msg.kind = 'system'; msg.sender = null; }
   }
 
   const senders = [...new Set(messages.filter((x) => x.sender).map((x) => x.sender))];
@@ -150,10 +195,17 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     if (self) detectedMe = self.sender;
   }
   // In a 1:1 chat WhatsApp writes the encryption notice in the other person's name.
-  if (!detectedMe && senders.length === 2) {
-    const notice = messages.find((x) => x.sender && L.encryptionNotice.test(x.text));
-    if (notice) detectedMe = senders.find((n) => n !== notice.sender) ?? null;
+  if (!detectedMe && !groupName && senders.length === 2) {
+    const n = messages.find((x) => x.sender && L.encryptionNotice.test(x.text));
+    if (n) detectedMe = senders.find((s2) => s2 !== n.sender) ?? null;
   }
+  // Last resort: a sender whose name is only invisible characters is the exporting user (own name is blank in the exports seen so far).
+  if (!detectedMe) {
+    const blank = senders.filter((n) => !n.replace(/[\s\u2800]/g, ''));
+    if (blank.length === 1) detectedMe = blank[0];
+  }
+  // In a one-to-one chat the encryption notice at the top is written in the other person's name; it is not a message of theirs.
+  if (!groupName) for (const x of messages.slice(0, 2)) if (x.sender && x.kind === 'text' && L.encryptionNotice.test(x.text)) x.kind = 'system';
   for (const msg of messages) {
     msg.outgoing = msg.sender != null && msg.sender === detectedMe;
     if (msg.kind === 'call') {
@@ -171,7 +223,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     if (msg.ts <= last) msg.ts = last + 1;
     last = msg.ts;
   }
-  return { messages, senders, me: detectedMe, warnings };
+  return { messages, senders, me: detectedMe, warnings, isGroup: groupName !== null || undefined, groupName };
 }
 
 export const whatsapp = {

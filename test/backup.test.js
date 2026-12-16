@@ -122,3 +122,115 @@ test('voice note: Ogg/Opus becomes AAC/.m4a (if ffmpeg is available), flagged as
   assert.match(get(ptr, 7).toString(), /\.m4a$/);
   assert.equal(get(att, 2), 1n); // voice message
 });
+
+test('preview of several chats in one run: later chats can read the frames of earlier ones', async () => {
+  const { createDryRunFactory } = await import('../src/media.js');
+  const { parse } = await import('../src/protobuf.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dry-'));
+  fs.writeFileSync(path.join(dir, 'a.jpg'), 'x');
+  const body = createDryRunFactory(dir).body({ file: 'a.jpg' });
+  assert.ok(parse(body).length > 0, 'placeholder must be valid protobuf');
+  assert.equal(createDryRunFactory(dir).body({ file: 'missing.jpg' }), null);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('polls: native Signal poll when it fits, readable text when it does not; both are deduplicated', () => {
+  const opts = (n, votes = 0) => Array.from({ length: n }, (_, i) => `OPTION: Option ${i + 1} (${votes} Stimmen)`).join('\n');
+  const wa = parseChat([
+    '[01.01.26, 10:00:00] Anna: Hallo',
+    `[01.01.26, 10:00:05] Me: ABSTIMMUNG:\nWann?\n${opts(3)}`,
+    `[01.01.26, 10:00:10] Me: ABSTIMMUNG:\nZu viele\n${opts(12)}`,
+    `[01.01.26, 10:00:15] Anna: ABSTIMMUNG:\nMit Stimmen\n${opts(2, 1)}`,
+  ].join('\n'));
+  const b = fakeBackup();
+  const target = { chatId: 2n, selfId: 1n, contactId: 3n };
+  const r = buildFrames(b.frames, target, wa.messages);
+  assert.deepEqual([r.stats.text, r.stats.poll, r.stats.pollAsText], [3, 1, 2]);
+  const items = r.frames.map((f) => parse(parse(f)[0].v));
+  const poll = parse(get(items[1], 20));
+  assert.equal(get(poll, 1).toString(), 'Wann?');
+  assert.deepEqual(poll.filter((x) => x.f === 3).map((x) => get(parse(x.v), 1).toString()), ['Option 1', 'Option 2', 'Option 3']);
+  assert.ok(get(parse(get(parse(get(items[2], 11)), 2)), 1).toString().startsWith('ABSTIMMUNG:\nZu viele')); // fallback keeps all information
+  const again = buildFrames([...b.frames, ...r.frames], target, wa.messages);
+  assert.equal(again.stats.skippedExisting, 4); assert.equal(again.frames.length, 0);
+});
+
+test('shared contacts (.vcf) become Signal contact messages and are deduplicated', async () => {
+  const { createAttachmentFactory } = await import('../src/media.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vcf-'));
+  fs.writeFileSync(path.join(dir, '00000001-Work.vcf'), 'BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Jane;;;\r\nFN:Jane Doe\r\nTEL;type=CELL;type=VOICE;waid=15555550123:+1 555 555 0123\r\nEND:VCARD\r\n');
+  fs.writeFileSync(path.join(dir, '00000002-Broken.vcf'), 'not a vcard');
+  const wa = parseChat('[01.01.26, 10:00:00] Anna: Hi\n[01.01.26, 10:00:05] Me: <Anhang: 00000001-Work.vcf>\n[01.01.26, 10:00:06] Me: <Anhang: 00000002-Broken.vcf>');
+  const b = fakeBackup();
+  const target = { chatId: 2n, selfId: 1n, contactId: 3n };
+  const media = createAttachmentFactory(dir);
+  const r = buildFrames(b.frames, target, wa.messages, media.body);
+  assert.deepEqual([r.stats.contact, r.stats.attachment], [1, 1]); // the unreadable card stays a normal file
+  const card = parse(get(parse(parse(r.frames[1])[0].v), 12));
+  const c = parse(get(card, 1));
+  const name = parse(get(c, 1)), phone = parse(get(c, 3));
+  assert.equal(get(name, 1).toString(), 'Jane'); assert.equal(get(name, 2).toString(), 'Doe');
+  assert.equal(get(phone, 1).toString(), '+15555550123'); assert.equal(get(phone, 2), 2n); // mobile
+  assert.ok(media.warnings.some((w) => w.includes('Broken.vcf')));
+  const again = buildFrames([...b.frames, ...r.frames], target, wa.messages, createAttachmentFactory(dir).body);
+  assert.equal(again.frames.length, 0); assert.equal(again.stats.skippedExisting, 3); // nothing is imported twice, not even the unreadable card
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('formatting: markup becomes Signal style ranges; the same message is not imported twice (literal or styled)', async () => {
+  const { formatWhatsApp, STYLE } = await import('../src/format.js');
+  const f = formatWhatsApp('*Fett*\n_Kursiv_\n~Durchgestrichen~\n```Monospace```\nTest');
+  // Same layout as the message with every style that Signal itself produced (minus its spoiler line)
+  assert.equal(f.text, 'Fett\nKursiv\nDurchgestrichen\nMonospace\nTest');
+  assert.deepEqual(f.ranges, [
+    { start: 0, length: 4, style: STYLE.BOLD }, { start: 5, length: 6, style: STYLE.ITALIC },
+    { start: 12, length: 15, style: STYLE.STRIKETHROUGH }, { start: 28, length: 9, style: STYLE.MONOSPACE },
+  ]);
+  // not formatting: inside words, arithmetic, bullet lists, unclosed marks
+  for (const t of ['snake_case_name', '2*3*4', '* Punkt *', 'offen *fett', 'a_b _c']) assert.equal(formatWhatsApp(t).text, t, t);
+  assert.deepEqual(formatWhatsApp('*a _b_ c*').ranges.map((r) => [r.style, r.start, r.length]), [[STYLE.BOLD, 0, 5], [STYLE.ITALIC, 2, 1]]);
+  assert.equal(formatWhatsApp('\u{1F600} *x*').ranges[0].start, 3); // UTF-16 code units
+
+  const wa = parseChat('[01.01.26, 10:00:00] Anna: Hi\n[01.01.26, 10:00:05] Me: *Wichtig* Text <‎Diese Nachricht wurde bearbeitet.>'.replace('<‎', '<'));
+  assert.equal(wa.messages[1].edited, true); assert.equal(wa.messages[1].text, '*Wichtig* Text');
+  const b = fakeBackup();
+  const target = { chatId: 2n, selfId: 1n, contactId: 3n };
+  const r = buildFrames(b.frames, target, wa.messages);
+  const text = parse(get(parse(get(parse(parse(r.frames[1])[0].v), 11)), 2));
+  assert.equal(get(text, 1).toString(), 'Wichtig Text');
+  assert.deepEqual(parse(text.find((x) => x.f === 2).v).map((x) => [x.f, x.v]), [[2, 7n], [4, 1n]]); // start 0 is omitted, like Signal
+  assert.equal(buildFrames([...b.frames, ...r.frames], target, wa.messages).frames.length, 0);
+  // an earlier import stored the markup literally: still recognized as the same message
+  const old = parseChat('[01.01.26, 10:00:00] Anna: Hi\n[01.01.26, 10:00:05] Me: *Wichtig* Text');
+  const literal = buildFrames(b.frames, target, old.messages.map((m) => ({ ...m, text: m.text.replace(/\*/g, '') })));
+  assert.equal(buildFrames([...b.frames, ...literal.frames], target, wa.messages).frames.length, 0);
+});
+
+test('group chat: incoming messages belong to the mapped member, outgoing ones have a delivery status for every other member', () => {
+  const wa = parseChat([
+    '[01.01.26, 10:00:00] Testgruppe: Du hast die Gruppe „Testgruppe“ erstellt.',
+    '[01.01.26, 10:00:00] Testgruppe: Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt.',
+    '[01.01.26, 10:01:00] Me: Hallo zusammen',
+    '[01.01.26, 10:02:00] Anna: Hi',
+    '[01.01.26, 10:03:00] Bob: Hallo',
+    '[01.01.26, 10:04:00] Carl: Wer bin ich?',
+    '[01.01.26, 10:05:00] Me: Sprachanruf. Keine Antwort',
+  ].join('\n'), { me: 'Me' });
+  assert.equal(wa.isGroup, true); assert.equal(wa.groupName, 'Testgruppe');
+  assert.deepEqual(wa.senders.sort(), ['Anna', 'Bob', 'Carl', 'Me']); // the group name is no sender
+  assert.equal(wa.messages.filter((m) => m.kind === 'system').length, 2);
+  const b = fakeBackup();
+  const group = { members: [3n, 4n], authors: new Map([['Anna', 3n], ['Bob', 4n]]) }; // Carl is not mapped
+  const r = buildFrames(b.frames, { chatId: 2n, selfId: 1n, contactId: 99n, group }, wa.messages);
+  assert.equal(r.stats.text, 4); assert.equal(r.stats.unmappedSender, 1); // the call line stays text in a group
+  const items = r.frames.map((f) => parse(parse(f)[0].v));
+  assert.deepEqual(items.map((i) => get(i, 2)), [1n, 3n, 4n, 1n]);
+  const statusFor = (i) => parse(get(i, 9)).filter((x) => x.f === 1).map((x) => get(parse(x.v), 1));
+  assert.deepEqual(statusFor(items[0]), [3n, 4n]);
+  assert.equal(get(items[1], 9), undefined); // incoming: no delivery status
+});
+
+test('a one-to-one export is not mistaken for a group', () => {
+  const wa = parseChat('[01.01.26, 10:00:00] Anna: Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt.\n[01.01.26, 10:00:05] Anna: Hi\n[01.01.26, 10:00:09] Me: Du hast diese Nachricht gelöscht.');
+  assert.ok(!wa.isGroup); assert.equal(wa.me, 'Me');
+});

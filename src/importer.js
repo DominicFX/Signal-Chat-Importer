@@ -145,7 +145,7 @@ export function buildFrames(frames, target, messages, attachmentBody = null) {
 
     let body, counted = isContact ? 'contact' : kind;
     if (kind === 'text') {
-      body = enc.msg(11, [textBody(m.text, { always: true })]);
+      body = enc.msg(11, [textBody(m.rich ?? m.text, { always: true })]);
       if (m.kind === 'poll') stats.pollAsText++;
     } else if (kind === 'poll') {
       body = pollBody(m.poll);

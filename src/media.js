@@ -175,7 +175,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
     }
     let fileName = m.file;
     let info = sniff(fileName, plain);
-    const voice = /-AUDIO-/.test(m.file) && info.type.startsWith('audio/');
+    const voice = (m.voice ?? /-AUDIO-/.test(m.file)) && info.type.startsWith('audio/');
     if (voice && convertVoice && info.type === 'audio/ogg') {
       const m4a = transcodeToM4a(plain, { scratchDir });
       if (m4a) { plain = m4a; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
@@ -195,7 +195,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       enc.uint(8, info.w), enc.uint(9, info.h),
       enc.msg(13, [locator]),
     );
-    const isSticker = stickers === 'sticker' && /-STICKER-/.test(m.file) && /^image\/(webp|png)$/.test(info.type);
+    const isSticker = stickers === 'sticker' && (m.sticker ?? /-STICKER-/.test(m.file)) && /^image\/(webp|png)$/.test(info.type);
     if (isSticker) {
       // Same layout as a real sticker message in the test backup: packId, packKey, image data
       return enc.msg(13, [enc.msg(1, [enc.bytes(1, pack.id), enc.bytes(2, pack.key), enc.uint(3, stickerNo++), enc.msg(5, [pointer])])]);
@@ -206,7 +206,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       enc.bool(3, true),
       enc.bytes(4, crypto.randomBytes(16)),
     );
-    return enc.msg(11, [m.text ? textBody(m.text) : null, enc.msg(3, [attachment])]);
+    return enc.msg(11, [m.text ? textBody(m.rich ?? m.text) : null, enc.msg(3, [attachment])]);
   };
   // Lets the importer know in advance (for the duplicate check) whether a file will become a contact card.
   body.kindOf = (m) => readCards(fsx, m.file) ? 'contact' : null;

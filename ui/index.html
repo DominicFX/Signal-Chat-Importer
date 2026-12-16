@@ -398,7 +398,11 @@ async function addExports(paths) {
   box($('eMsg'), () => note('ok', t('step2.reading')));
   try {
     const r = await api('/api/exports/add', { paths, tz: S.tz });
-    for (const v of r.added) { const it = { ...v, include: true, me: v.me ?? '' }; applyDefault(it); linkSameChat(it); S.items.push(it); }
+    for (const v of r.added) {
+      const it = { ...v, include: true, me: v.me ?? '' };
+      if (!it.needsPassword) { applyDefault(it); linkSameChat(it); }
+      S.items.push(it);
+    }
     box($('eMsg'), r.failed.length ? () => note('bad', r.failed.map((f) => `${f.path}: ${errText(f)}`).join('\n')) : null);
     render(); schedulePlan();
   } catch (e) { box($('eMsg'), () => note('bad', errText(e))); }
@@ -424,16 +428,41 @@ const partnersOf = (it) => it.senders.filter((n) => n !== it.me);
 /** Another export of the same chat (same phone number or same name)? Then it gets the same target, so the exports are merged. */
 function linkSameChat(it) {
   const norm = (x) => (x ?? '').normalize('NFKD').replace(/[̀-ͯـً-ٟ\s‎‏؜⠀]/g, '').toLowerCase();
-  const other = S.items.find((o) => o.isGroup === it.isGroup && o.include && (norm(o.title) === norm(it.title) || o.phones.some((p) => it.phones.includes(p))));
+  const other = S.items.find((o) => !o.needsPassword && o.isGroup === it.isGroup && o.include && (norm(o.title) === norm(it.title) || o.phones.some((p) => it.phones.includes(p))));
   if (!other) return;
   Object.assign(it, { mode: other.mode, chatId: other.chatId, name: other.name, phone: other.phone, me: it.me || other.me, mergedWith: other.fileName, mapping: { ...other.mapping } });
 }
 const chatLabel = (c) => t('card.chatLabel', { name: (c.type === 'self' ? t('card.noteToSelf') : visible(c.name)) + (c.e164 && c.type !== 'self' ? ' (' + c.e164 + ')' : ''), n: c.messageCount });
 
+/** A password-protected export: ask for the password (it is only sent to the local program, never stored). */
+function lockedCard(it) {
+  const msg = h('div', { class: 'small', id: 'lk' + it.id });
+  const pw = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: t('card.password'), style: 'max-width:260px' });
+  const go = async () => {
+    msg.replaceChildren();
+    const value = pw.value; if (!value) return;
+    try {
+      const v = await api('/api/exports/unlock', { id: it.id, password: value, tz: S.tz });
+      pw.value = '';
+      Object.assign(it, v, { include: true, me: v.me ?? '', needsPassword: false });
+      applyDefault(it); linkSameChat(it);
+      render(); schedulePlan();
+    } catch (e) { pw.value = ''; msg.replaceChildren(h('span', { class: 'bad' }, errText(e))); pw.focus(); }
+  };
+  pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return h('div', { class: 'chat' },
+    h('div', { class: 'head' },
+      h('div', { class: 'grow' }, h('div', { class: 'title', dir: 'auto' }, '🔒 ' + it.fileName), h('div', { class: 'meta' }, t('card.locked'))),
+      h('button', { class: 'link', onclick: async () => { await api('/api/exports/remove', { id: it.id }); S.items = S.items.filter((x) => x !== it); render(); schedulePlan(); } }, t('card.remove'))),
+    h('div', { class: 'row', style: 'margin-top:8px' }, pw, h('button', { class: 'primary', onclick: go }, t('card.unlock'))),
+    msg);
+}
+
 function render() {
   const list = $('list'); list.replaceChildren();
   const allChats = S.backup?.chats ?? [];
   for (const it of S.items) {
+    if (it.needsPassword) { list.append(lockedCard(it)); continue; }
     const chats = allChats.filter((c) => (c.type === 'group') === !!it.isGroup);
     const c = h('div', { class: 'chat' + (it.include ? '' : ' excluded') });
     const counts = describeStats(it.counts);
@@ -483,7 +512,7 @@ function render() {
 }
 
 // ---------- preview (what would be imported, what is a duplicate) ----------
-const jobsOf = () => S.items.filter((i) => i.include).map((i) => ({
+const jobsOf = () => S.items.filter((i) => i.include && !i.needsPassword).map((i) => ({
   id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, isGroup: !!i.isGroup,
   unmapped: i.isGroup ? partnersOf(i).filter((n) => !i.mapping[n]) : [],
   target: i.mode === 'existing' ? { mode: 'existing', chatId: i.chatId, mapping: i.isGroup ? i.mapping : undefined } : { mode: 'new', name: i.name, phone: i.phone },
@@ -500,7 +529,7 @@ function schedulePlan() {
 }
 const jobReady = (j) => j.me && !j.unmapped?.length && (j.target.mode === 'existing' ? j.target.chatId : j.target.name?.trim() && j.target.phone?.trim());
 function updatePreview() {
-  const jobs = jobsOf(); let ok = jobs.length > 0 && !!S.backup, newTotal = 0;
+  const jobs = jobsOf(); let ok = jobs.length > 0 && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0;
   const byId = new Map();
   if (S.plan?.r) S.plan.jobs.forEach((j, n) => byId.set(j.id, S.plan.r.results[n]));
   for (const j of jobs) {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { detectSource, getSource, SOURCES } from '../src/sources/index.js';
 import { parseChat } from '../src/sources/whatsapp.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sci-src-'));
+const tmp = () => mkTmp('sci-src-');
 
 test('registry: detects an export directly in the folder and one level deeper', () => {
   const a = tmp(); fs.writeFileSync(path.join(a, '_chat.txt'), 'x');
@@ -62,6 +62,7 @@ test('suggestTarget: number beats name, similar names are only a weak hint, grou
 });
 
 import { extractZip, decodeZipName } from '../src/zip.js';
+import { mkTmp } from './helpers/tmp.js';
 
 /** A tiny ZIP writer (stored entries) so the test can control the name bytes and flags exactly. */
 function makeZip(entries) {
@@ -80,12 +81,12 @@ function makeZip(entries) {
 }
 
 test('ZIP names: UTF-8 without the UTF-8 flag (as written by iPhone exports) are not garbled', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip-'));
+  const dir = mkTmp('zip-');
   const zip = path.join(dir, 'x.zip');
-  fs.writeFileSync(zip, makeZip([{ name: '00000001-Müller ⠀.vcf', data: 'a' }, { name: 'Rechnung_März 😀.pdf', data: 'b', flags: 0x800 }, { name: 'plain.txt', data: 'c' }]));
+  fs.writeFileSync(zip, makeZip([{ name: '00000001-Schüler ⠀.vcf', data: 'a' }, { name: 'Rechnung_März 😀.pdf', data: 'b', flags: 0x800 }, { name: 'plain.txt', data: 'c' }]));
   const out = path.join(dir, 'out');
   await extractZip(zip, out);
-  assert.deepEqual(fs.readdirSync(out).sort(), ['00000001-Müller ⠀.vcf', 'Rechnung_März 😀.pdf', 'plain.txt']);
+  assert.deepEqual(fs.readdirSync(out).sort(), ['00000001-Schüler ⠀.vcf', 'Rechnung_März 😀.pdf', 'plain.txt']);
   assert.equal(decodeZipName(Buffer.from([0x4d, 0xfc, 0x6c]), 0), 'Mül'); // not UTF-8 at all -> Latin-1
   fs.rmSync(dir, { recursive: true });
 });

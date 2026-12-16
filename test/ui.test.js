@@ -13,6 +13,7 @@ import { MessageBackupKey } from '@signalapp/libsignal-client/dist/MessageBackup
 import { writeSnapshot } from '../src/backup.js';
 import { enc } from '../src/protobuf.js';
 import { createServer } from '../src/server.js';
+import { mkTmp } from './helpers/tmp.js';
 
 const { LANGS, T } = globalThis.I18N;
 const placeholders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
@@ -41,7 +42,7 @@ test('every button, label and message that the page uses has a text (keys used i
 });
 
 test('error codes: the common ones are translated; the rare ones fall back to the English text', () => {
-  const rare = ['exportRemoved', 'exportNotFound', 'groupNotFound', 'pickerUnavailable', 'notFound', 'noExportFound', 'chatMissing', 'groupForOneToOne', 'oneToOneForGroup', 'noMembers'];
+  const rare = ['exportDamaged', 'exportRemoved', 'exportNotFound', 'groupNotFound', 'pickerUnavailable', 'notFound', 'noExportFound', 'chatMissing', 'groupForOneToOne', 'oneToOneForGroup', 'noMembers'];
   for (const code of ERROR_CODES) if (!rare.includes(code)) assert.ok(T.en['err.' + code], `err.${code} is not translated`);
   assert.equal(new UserError('keyInvalid').code, 'keyInvalid');
   assert.match(new UserError('numberExists', { digits: '49', name: 'Anna' }).message, /\+49.*Anna/);
@@ -62,7 +63,7 @@ async function connect(srv) {
 }
 
 test('server: page contains flags and texts, preferences are stored and checked, errors carry a code', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-prefs-'));
+  const dir = mkTmp('sci-prefs-');
   const prefsPath = path.join(dir, 'p', 'preferences.json');
   const srv = createServer({ prefsPath });
   const c = await connect(srv);
@@ -127,7 +128,7 @@ test('server security: one-time start link, cookie, custom header, origin, CSP, 
 
 function fakeSnapshot() {
   const aep = AccountEntropyPool.generate();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-fake-'));
+  const dir = mkTmp('sci-fake-');
   const backupKey = AccountEntropyPool.deriveBackupKey(aep), backupId = crypto.randomBytes(16);
   const mbk = new MessageBackupKey({ backupKey, backupId: new Uint8Array(backupId) });
   const frames = [enc.uint(1, 1), enc.msg(3, [enc.uint(1, 2), enc.uint(2, 3)]), enc.msg(2, [enc.uint(1, 1), enc.msg(5, [])])];
@@ -159,7 +160,7 @@ test('server: lock wipes the session, idle timeout locks, status is readable', a
 });
 
 test('server: uploads go to the scratch store, not to a plain temp file', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-up-'));
+  const tmp = mkTmp('sci-up-');
   const scratchDir = path.join(tmp, 'scratch');
   const oldTmp = process.env.TMPDIR; process.env.TMPDIR = tmp;
   const srv = createServer();

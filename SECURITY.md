@@ -56,12 +56,22 @@ all permission requests denied, navigation to anything but the local page blocke
 **This was written but could not be run in the development environment (Electron does not start there).** It is
 unverified until someone runs `npm start`; please report problems.
 
+## Password-protected Telegram exports
+
+The password is typed into the card (or given by `--export-password-file` / the `EXPORT_PASSWORD` variable, which is removed
+from the environment after reading, or a hidden prompt). It is used once to derive two keys (PBKDF2-HMAC-SHA256 with the
+export's own parameters); the password is not kept, the keys live only in memory and are overwritten when the card is
+removed, the program is locked or closed. The export is decrypted part by part when it is read, every part is
+authenticated before use (a changed or missing part is reported as damage), and no decrypted file is written to disk
+by this program. A password you type is only as private as your computer: see "What it does not protect against".
+
 ## Untrusted input
 
 Export files come from outside, so the ZIP reader is strict: names that would leave the export folder (`../`, absolute
 paths, drive letters) are refused, encrypted entries and unknown compression methods are refused, every entry is
 checked against its CRC and its declared size while it is read, a maximum number of entries, a maximum size per entry
-and a compression-ratio limit stop ZIP bombs. Text is parsed as data and never executed.
+and a compression-ratio limit stop ZIP bombs. Text is parsed as data and never executed. HTML pages from Telegram are read by a small parser that does not run scripts,
+load anything or follow links.
 
 ## Dependencies and installation
 

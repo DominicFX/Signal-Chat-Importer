@@ -6,11 +6,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { ScratchStore } from '../src/scratch.js';
+import { mkTmp } from './helpers/tmp.js';
 
 const pieces = (buf, step) => Readable.from((function* () { for (let i = 0; i < buf.length; i += step) yield buf.subarray(i, i + step); })());
 
 test('scratch store: memory and encrypted mode return exactly what was stored, for every size around the chunk borders', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-scr-'));
+  const dir = mkTmp('sci-scr-');
   try {
     for (const mode of ['memory', 'encrypted']) {
       const store = new ScratchStore({ mode, dir });
@@ -32,7 +33,7 @@ test('scratch store: memory and encrypted mode return exactly what was stored, f
 });
 
 test('scratch store: the file on disk holds no plain bytes, a changed or cut file is detected, destroy removes everything', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-scr-'));
+  const dir = mkTmp('sci-scr-');
   try {
     const store = new ScratchStore({ mode: 'encrypted', dir });
     const secret = Buffer.from('SCRATCH-CANARY-9d41');

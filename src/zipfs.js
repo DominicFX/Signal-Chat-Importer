@@ -220,6 +220,7 @@ export class DirFS {
 /** Opens an export given as a path (folder or .zip). Export file systems pass through unchanged. */
 export function openExport(x) {
   if (x instanceof ZipFS || x instanceof DirFS) return x;
+  if (x && typeof x === 'object' && typeof x.resolve === 'function' && typeof x.read === 'function') return x; // any export file system (e.g. an unlocked encrypted export)
   const abs = path.resolve(String(x));
   if (fs.statSync(abs).isDirectory()) return new DirFS(abs);
   return ZipFS.open(abs);

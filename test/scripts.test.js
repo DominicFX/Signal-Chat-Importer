@@ -17,6 +17,7 @@ import { phoneDigits } from '../src/importer.js';
 import { asciiDigits, safeFileName } from '../src/text.js';
 import { openExport } from '../src/zipfs.js';
 import { decodeZipName } from '../src/zip.js';
+import { mkTmp } from './helpers/tmp.js';
 
 // All invented sample texts. (Signal's own validator needs a complete account, so it is run on real backups, see the README.)
 //  Escapes keep invisible characters visible in the source.
@@ -49,7 +50,7 @@ function exportText(sender) {
 }
 function fakeBackup() {
   const aep = AccountEntropyPool.generate();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-scripts-'));
+  const dir = mkTmp('sci-scripts-');
   const backupKey = AccountEntropyPool.deriveBackupKey(aep);
   const backupId = crypto.randomBytes(16);
   const mbk = new MessageBackupKey({ backupKey, backupId: new Uint8Array(backupId) });
@@ -141,7 +142,7 @@ test('phone numbers written with Arabic-Indic, Persian, Devanagari, Bengali or f
 });
 
 test('attachment file names: other Unicode normalization and path tricks', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-names-'));
+  const dir = mkTmp('sci-names-');
   const decomposed = 'Фото-é.jpg', composed = 'Фото-é.jpg';
   fs.writeFileSync(path.join(dir, decomposed), 'x'); fs.writeFileSync(path.join(dir, '文件-ملف-फाइल.txt'), 'x');
   const fsx = openExport(dir);

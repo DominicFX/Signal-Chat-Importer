@@ -11,6 +11,7 @@ import { paddedSize, encryptBlob, decryptBlob, sniff, indexEntry } from '../src/
 import { buildFrames, existingKeys } from '../src/importer.js';
 import { enc, parse, get, cat } from '../src/protobuf.js';
 import { parseChat } from '../src/sources/whatsapp.js';
+import { mkTmp } from './helpers/tmp.js';
 
 test('key display: = is 0, # is o', () => {
   assert.equal(normalizeKey('AB=#C D'), 'ab0oc' + 'd');
@@ -40,7 +41,7 @@ test('file type is detected from content', () => {
 
 function fakeBackup() {
   const aep = AccountEntropyPool.generate();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2s-'));
+  const dir = mkTmp('w2s-');
   const backupKey = AccountEntropyPool.deriveBackupKey(aep);
   const backupId = crypto.randomBytes(16);
   const mbk = new MessageBackupKey({ backupKey, backupId: new Uint8Array(backupId) });
@@ -86,7 +87,7 @@ test('import: messages are created, duplicate import is skipped', () => {
 
 test('stickers become sticker messages (field 13), not attachments (field 11)', async () => {
   const { createAttachmentFactory } = await import('../src/media.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2s-st-'));
+  const dir = mkTmp('w2s-st-');
   const webp = Buffer.alloc(40); webp.write('RIFF', 0); webp.write('WEBP', 8); webp.write('VP8X', 12); webp.writeUIntLE(511, 24, 3); webp.writeUIntLE(511, 27, 3);
   fs.writeFileSync(path.join(dir, '00000001-STICKER-2026-01-01-10-00-00.webp'), webp);
   fs.writeFileSync(path.join(dir, '00000002-STICKER_PACK-2026-01-01.zip'), Buffer.from('PK\x03\x04abcd'));
@@ -110,7 +111,7 @@ test('voice note: Ogg/Opus becomes AAC/.m4a (if ffmpeg is available), flagged as
   const ff = findFfmpeg();
   if (!ff) return; // cannot be tested without ffmpeg
   const { spawnSync } = await import('node:child_process');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2s-voice-'));
+  const dir = mkTmp('w2s-voice-');
   const f = '00000001-AUDIO-2026-01-01-10-00-00.opus';
   const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', path.join(dir, f)]);
   if (r.status !== 0) return;
@@ -126,7 +127,7 @@ test('voice note: Ogg/Opus becomes AAC/.m4a (if ffmpeg is available), flagged as
 test('preview of several chats in one run: later chats can read the frames of earlier ones', async () => {
   const { createDryRunFactory } = await import('../src/media.js');
   const { parse } = await import('../src/protobuf.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dry-'));
+  const dir = mkTmp('dry-');
   fs.writeFileSync(path.join(dir, 'a.jpg'), 'x');
   const body = createDryRunFactory(dir).body({ file: 'a.jpg' });
   assert.ok(parse(body).length > 0, 'placeholder must be valid protobuf');
@@ -157,7 +158,7 @@ test('polls: native Signal poll when it fits, readable text when it does not; bo
 
 test('shared contacts (.vcf) become Signal contact messages and are deduplicated', async () => {
   const { createAttachmentFactory } = await import('../src/media.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vcf-'));
+  const dir = mkTmp('vcf-');
   fs.writeFileSync(path.join(dir, '00000001-Work.vcf'), 'BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Jane;;;\r\nFN:Jane Doe\r\nTEL;type=CELL;type=VOICE;waid=15555550123:+1 555 555 0123\r\nEND:VCARD\r\n');
   fs.writeFileSync(path.join(dir, '00000002-Broken.vcf'), 'not a vcard');
   const wa = parseChat('[01.01.26, 10:00:00] Anna: Hi\n[01.01.26, 10:00:05] Me: <Anhang: 00000001-Work.vcf>\n[01.01.26, 10:00:06] Me: <Anhang: 00000002-Broken.vcf>');
@@ -179,7 +180,7 @@ test('shared contacts (.vcf) become Signal contact messages and are deduplicated
 
 test('a .vcf with several cards becomes one contact message per card (Signal restores only one card per message)', async () => {
   const { createAttachmentFactory } = await import('../src/media.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vcf2-'));
+  const dir = mkTmp('vcf2-');
   const card = (given, tel) => `BEGIN:VCARD\r\nVERSION:3.0\r\nN:X;${given};;;\r\nFN:${given} X\r\nTEL:${tel}\r\nEND:VCARD\r\n`;
   fs.writeFileSync(path.join(dir, '00000001-Two.vcf'), card('Eins', '+49 155 5000 0004') + card('Drei', '+49 155 5000 0005'));
   // a normal message in the same second is bumped to +1 ms by the parser: the second card must not land on it

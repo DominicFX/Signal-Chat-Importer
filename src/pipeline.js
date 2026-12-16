@@ -33,14 +33,15 @@ function mirrorFiles(srcFilesDir, dstFilesDir) {
 /**
  * Open a chosen export (ZIP, ZIP held in memory, or folder) and detect its source. Nothing is extracted to disk:
  * the chat and its attachments are read in place (see zipfs.js). `dir` is the export file system to pass on.
- * Call `cleanup()` when done - it closes the file.
+ * Call `cleanup()` when done - it closes the file and forgets any export password keys.
  * @param {string|{buffer: Buffer}|{zipSource: object}} exportPath a path, `{ buffer }` for a ZIP held in memory, or `{ zipSource }` for any random-access byte source
  */
 export async function prepareExport(exportPath, sourceId = 'auto') {
   const root = exportPath?.zipSource ? ZipFS.fromSource(exportPath.zipSource) : exportPath?.buffer ? ZipFS.fromBuffer(exportPath.buffer) : openExport(exportPath);
   try {
     const { source, dir } = detectSource(root, sourceId);
-    return { source, dir, cleanup: () => root.close() };
+    // `dir` may be a wrapper around the ZIP (a protected export holding its keys): lock it too, so no key outlives the export
+    return { source, dir, cleanup: () => { if (dir && dir !== root) dir.close?.(); root.close(); } };
   } catch (e) {
     root.close();
     throw e;
@@ -79,7 +80,7 @@ export async function runJobs(o) {
     const res = { label: job.label, ok: false };
     results.push(res);
     try {
-      const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null });
+      const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null, password: job.password ?? null });
       if (!loaded.me) throw new UserError('noMe');
       let chat;
       if (loaded.isGroup && job.target.mode !== 'existing') throw new UserError('newGroup');
@@ -157,7 +158,7 @@ export async function runJobs(o) {
 export async function importChat(o) {
   const r = await runJobs({
     snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir, convertVoice: o.convertVoice, scratchDir: o.scratchDir,
-    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, target: { mode: 'existing', chatId: o.chatId } }],
+    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
   });
   if (r.results[0].error) throw new Error(r.results[0].error);
   return { source: o.source.id, stats: r.results[0].stats, validation: r.validation, verification: r.verification, warnings: r.warnings, outSnapshot: r.outSnapshot, linkedMedia: r.linkedMedia, newMedia: r.newMedia };

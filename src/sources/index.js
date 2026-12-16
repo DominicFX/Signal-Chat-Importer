@@ -2,6 +2,7 @@
 //
 // A source is an object  { id, label, marker, load(dir, opts) }:
 //   marker  file name that identifies an export of this source
+//   detect  optional: detect(root) returns the export file system to read from (or null) - for containers like an encrypted export
 //   load    reads the export (see zipfs.js: a ZIP or folder, nothing is extracted) and returns
 //           { messages, senders, me, warnings }
 //
@@ -12,15 +13,18 @@
 //     file?: string              (attachment: file name inside the export)
 //     video?: boolean, callState?: 'ACCEPTED'|'NOT_ACCEPTED'|'MISSED', callStatusText?: string   (call)
 //     poll?: { question: string, options: { text: string, votes: number }[] }   (poll; `text` keeps the original text as fallback)
-//     selfDeleted?: boolean      (deleted) }
+//     selfDeleted?: boolean      (deleted)
+//     rich?: { text, ranges: {start, length, style}[] }   (text with ready-made Signal text styles, instead of WhatsApp markup in `text`)
+//     voice?: boolean, sticker?: boolean   (attachment: a voice message / a sticker, when the file name does not say so) }
 //   A shared contact is a normal 'attachment' whose file is a .vcf; the importer turns it into a contact card.
 // Anything that produces this shape can be imported - the rest of the program does not care
 // where the messages came from. See CONTRIBUTING.md for how to add a source.
 import { UserError } from '../errors.js';
 import { openExport } from '../zipfs.js';
 import { whatsapp } from './whatsapp.js';
+import { telegram } from './telegram.js';
 
-export const SOURCES = [whatsapp];
+export const SOURCES = [whatsapp, telegram];
 
 export const getSource = (id) => {
   const s = SOURCES.find((x) => x.id === id);
@@ -37,7 +41,11 @@ export function detectSource(dir, sourceId = 'auto') {
   const top = openExport(dir);
   const roots = [top, ...top.subdirs().map((d) => top.sub(d))];
   for (const root of roots) {
-    for (const source of candidates) if (root.has(source.marker)) return { source, dir: root };
+    for (const source of candidates) {
+      // a source may unpack the container itself (an encrypted export); otherwise the marker file identifies it
+      const found = source.detect ? source.detect(root) : root.has(source.marker) ? root : null;
+      if (found) return { source, dir: found };
+    }
   }
   throw new UserError('noExportFound', { markers: candidates.map((s) => s.marker).join(', ') });
 }

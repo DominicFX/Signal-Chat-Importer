@@ -33,7 +33,7 @@
     'step1.browserDrop': 'A browser does not reveal the location of a dropped folder – please paste the folder path into the field above (the desktop app supports dropping).',
     'browse': 'Browse…',
     'step2.title': 'Chats to import',
-    'step2.drop': 'Drop WhatsApp chat exports here (ZIP files, or a folder with several ZIPs)',
+    'step2.drop': 'Drop WhatsApp / Telegram chat exports here (ZIP files, or a folder with several ZIPs)',
     'step2.addZip': 'Add ZIP files…', 'step2.addDir': 'Add folder…',
     'step2.openFirst': 'Open the Signal backup first.',
     'step2.reading': 'Reading exports…', 'step2.readingFile': 'Reading {name} …',
@@ -120,6 +120,8 @@
     'priv.lockedIdle': 'Locked after {n} minutes without activity: the key and the opened chats were wiped from memory. Open the backup again to continue.',
     'priv.lockedManual': 'Key forgotten and data wiped from memory. Open the backup again to continue.',
     'err.needScratchFolder': 'Please choose a folder for the encrypted temporary files.',
+    'card.locked': 'This export is protected by a password. Enter the password that Telegram showed when the export was created.', 'card.password': 'Password', 'card.unlock': 'Unlock',
+    'err.exportPassword': 'This export is password protected – enter its password.', 'err.exportPasswordWrong': 'Wrong password for this export.',
     'err.uploadTooLarge': 'This file is too large for the browser – use the desktop app or the command line.',
   };
 
@@ -137,7 +139,7 @@
     'step1.browserDrop': 'Ein Browser verrät den Speicherort eines abgelegten Ordners nicht – füge den Ordnerpfad bitte in das Feld oben ein (die Desktop-App unterstützt Ablegen).',
     'browse': 'Durchsuchen…',
     'step2.title': 'Chats zum Importieren',
-    'step2.drop': 'Ziehe WhatsApp-Chat-Exporte hierher (ZIP-Dateien oder ein Ordner mit mehreren ZIPs)',
+    'step2.drop': 'Ziehe WhatsApp / Telegram-Chat-Exporte hierher (ZIP-Dateien oder ein Ordner mit mehreren ZIPs)',
     'step2.addZip': 'ZIP-Dateien hinzufügen…', 'step2.addDir': 'Ordner hinzufügen…',
     'step2.openFirst': 'Öffne zuerst das Signal-Backup.',
     'step2.reading': 'Exporte werden gelesen…', 'step2.readingFile': '{name} wird gelesen …',
@@ -224,6 +226,8 @@
     'priv.lockedIdle': 'Gesperrt nach {n} Minuten ohne Aktivität: Schlüssel und geöffnete Chats wurden aus dem Arbeitsspeicher gelöscht. Öffne das Backup erneut, um fortzufahren.',
     'priv.lockedManual': 'Schlüssel vergessen und Daten aus dem Arbeitsspeicher gelöscht. Öffne das Backup erneut, um fortzufahren.',
     'err.needScratchFolder': 'Bitte wähle einen Ordner für die verschlüsselten temporären Dateien.',
+    'card.locked': 'Dieser Export ist durch ein Passwort geschützt. Gib das Passwort ein, das Telegram beim Erstellen des Exports angezeigt hat.', 'card.password': 'Passwort', 'card.unlock': 'Entsperren',
+    'err.exportPassword': 'Dieser Export ist passwortgeschützt – gib sein Passwort ein.', 'err.exportPasswordWrong': 'Falsches Passwort für diesen Export.',
     'err.uploadTooLarge': 'Diese Datei ist für den Browser zu groß – nutze die Desktop-App oder die Kommandozeile.',
   };
 
@@ -241,7 +245,7 @@
     'step1.browserDrop': '浏览器无法获知拖入文件夹的位置——请把文件夹路径粘贴到上方输入框（桌面应用支持拖放）。',
     'browse': '浏览…',
     'step2.title': '要导入的聊天',
-    'step2.drop': '将 WhatsApp 聊天导出文件拖到这里（ZIP 文件，或包含多个 ZIP 的文件夹）',
+    'step2.drop': '将 WhatsApp / Telegram 聊天导出文件拖到这里（ZIP 文件，或包含多个 ZIP 的文件夹）',
     'step2.addZip': '添加 ZIP 文件…', 'step2.addDir': '添加文件夹…',
     'step2.openFirst': '请先打开 Signal 备份。',
     'step2.reading': '正在读取导出文件…', 'step2.readingFile': '正在读取 {name} …',
@@ -328,6 +332,8 @@
     'priv.lockedIdle': '已在 {n} 分钟无操作后锁定：密钥和已打开的聊天已从内存中清除。请重新打开备份以继续。',
     'priv.lockedManual': '密钥已忘记，数据已从内存中清除。请重新打开备份以继续。',
     'err.needScratchFolder': '请选择用于加密临时文件的文件夹。',
+    'card.locked': '此导出文件受密码保护。请输入 Telegram 创建导出时显示的密码。', 'card.password': '密码', 'card.unlock': '解锁',
+    'err.exportPassword': '此导出文件受密码保护——请输入密码。', 'err.exportPasswordWrong': '此导出文件的密码错误。',
     'err.uploadTooLarge': '此文件对浏览器来说太大——请使用桌面应用或命令行。',
   };
 
@@ -345,7 +351,7 @@
     'step1.browserDrop': 'ब्राउज़र छोड़े गए फ़ोल्डर की जगह नहीं बताता – कृपया फ़ोल्डर का पाथ ऊपर के फ़ील्ड में पेस्ट करें (डेस्कटॉप ऐप में फ़ोल्डर छोड़ना काम करता है)।',
     'browse': 'ब्राउज़ करें…',
     'step2.title': 'इम्पोर्ट करने वाली चैट',
-    'step2.drop': 'WhatsApp चैट एक्सपोर्ट यहाँ छोड़ें (ZIP फ़ाइलें, या कई ZIP वाला फ़ोल्डर)',
+    'step2.drop': 'WhatsApp / Telegram चैट एक्सपोर्ट यहाँ छोड़ें (ZIP फ़ाइलें, या कई ZIP वाला फ़ोल्डर)',
     'step2.addZip': 'ZIP फ़ाइलें जोड़ें…', 'step2.addDir': 'फ़ोल्डर जोड़ें…',
     'step2.openFirst': 'पहले Signal बैकअप खोलें।',
     'step2.reading': 'एक्सपोर्ट पढ़े जा रहे हैं…', 'step2.readingFile': '{name} पढ़ा जा रहा है …',
@@ -432,6 +438,8 @@
     'priv.lockedIdle': '{n} मिनट की निष्क्रियता के बाद लॉक: कुंजी और खोली गई चैट मेमोरी से मिटा दी गईं। जारी रखने के लिए बैकअप फिर से खोलें।',
     'priv.lockedManual': 'कुंजी भुला दी गई और डेटा मेमोरी से मिटा दिया गया। जारी रखने के लिए बैकअप फिर से खोलें।',
     'err.needScratchFolder': 'कृपया एन्क्रिप्टेड अस्थायी फ़ाइलों के लिए फ़ोल्डर चुनें।',
+    'card.locked': 'यह एक्सपोर्ट पासवर्ड से सुरक्षित है। एक्सपोर्ट बनाते समय Telegram ने जो पासवर्ड दिखाया था, उसे दर्ज करें।', 'card.password': 'पासवर्ड', 'card.unlock': 'खोलें',
+    'err.exportPassword': 'यह एक्सपोर्ट पासवर्ड से सुरक्षित है – उसका पासवर्ड दर्ज करें।', 'err.exportPasswordWrong': 'इस एक्सपोर्ट के लिए पासवर्ड गलत है।',
     'err.uploadTooLarge': 'यह फ़ाइल ब्राउज़र के लिए बहुत बड़ी है – डेस्कटॉप ऐप या कमांड लाइन इस्तेमाल करें।',
   };
 
@@ -449,7 +457,7 @@
     'step1.browserDrop': 'Un navegador no revela la ubicación de una carpeta soltada: pega la ruta de la carpeta en el campo de arriba (la aplicación de escritorio admite soltar).',
     'browse': 'Examinar…',
     'step2.title': 'Chats que importar',
-    'step2.drop': 'Suelta aquí las exportaciones de chats de WhatsApp (archivos ZIP o una carpeta con varios ZIP)',
+    'step2.drop': 'Suelta aquí las exportaciones de chats de WhatsApp / Telegram (archivos ZIP o una carpeta con varios ZIP)',
     'step2.addZip': 'Añadir archivos ZIP…', 'step2.addDir': 'Añadir carpeta…',
     'step2.openFirst': 'Abre primero la copia de seguridad de Signal.',
     'step2.reading': 'Leyendo exportaciones…', 'step2.readingFile': 'Leyendo {name} …',
@@ -536,6 +544,8 @@
     'priv.lockedIdle': 'Bloqueado tras {n} minutos sin actividad: la clave y los chats abiertos se borraron de la memoria. Abre de nuevo la copia de seguridad para continuar.',
     'priv.lockedManual': 'Clave olvidada y datos borrados de la memoria. Abre de nuevo la copia de seguridad para continuar.',
     'err.needScratchFolder': 'Elige una carpeta para los archivos temporales cifrados.',
+    'card.locked': 'Esta exportación está protegida con contraseña. Introduce la contraseña que Telegram mostró al crear la exportación.', 'card.password': 'Contraseña', 'card.unlock': 'Desbloquear',
+    'err.exportPassword': 'Esta exportación está protegida con contraseña: introduce su contraseña.', 'err.exportPasswordWrong': 'Contraseña incorrecta para esta exportación.',
     'err.uploadTooLarge': 'Este archivo es demasiado grande para el navegador: usa la aplicación de escritorio o la línea de comandos.',
   };
 
@@ -553,7 +563,7 @@
     'step1.browserDrop': "Un navigateur ne révèle pas l'emplacement d'un dossier déposé : collez le chemin du dossier dans le champ ci-dessus (l'application de bureau accepte le glisser-déposer).",
     'browse': 'Parcourir…',
     'step2.title': 'Discussions à importer',
-    'step2.drop': 'Déposez ici les exportations de discussions WhatsApp (fichiers ZIP, ou un dossier contenant plusieurs ZIP)',
+    'step2.drop': 'Déposez ici les exportations de discussions WhatsApp / Telegram (fichiers ZIP, ou un dossier contenant plusieurs ZIP)',
     'step2.addZip': 'Ajouter des fichiers ZIP…', 'step2.addDir': 'Ajouter un dossier…',
     'step2.openFirst': "Ouvrez d'abord la sauvegarde Signal.",
     'step2.reading': 'Lecture des exportations…', 'step2.readingFile': 'Lecture de {name} …',
@@ -640,6 +650,8 @@
     'priv.lockedIdle': 'Verrouillé après {n} minutes d’inactivité : la clé et les discussions ouvertes ont été effacées de la mémoire. Rouvrez la sauvegarde pour continuer.',
     'priv.lockedManual': 'Clé oubliée et données effacées de la mémoire. Rouvrez la sauvegarde pour continuer.',
     'err.needScratchFolder': 'Veuillez choisir un dossier pour les fichiers temporaires chiffrés.',
+    'card.locked': 'Cet export est protégé par un mot de passe. Saisis le mot de passe que Telegram a affiché lors de la création de l\'export.', 'card.password': 'Mot de passe', 'card.unlock': 'Déverrouiller',
+    'err.exportPassword': 'Cet export est protégé par un mot de passe : saisis-le.', 'err.exportPasswordWrong': 'Mot de passe incorrect pour cet export.',
     'err.uploadTooLarge': 'Ce fichier est trop volumineux pour le navigateur : utilisez l’application de bureau ou la ligne de commande.',
   };
 
@@ -657,7 +669,7 @@
     'step1.browserDrop': 'O navegador não revela o local de uma pasta solta: cole o caminho da pasta no campo acima (o aplicativo de desktop aceita arrastar e soltar).',
     'browse': 'Procurar…',
     'step2.title': 'Conversas a importar',
-    'step2.drop': 'Solte aqui as exportações de conversas do WhatsApp (arquivos ZIP ou uma pasta com vários ZIPs)',
+    'step2.drop': 'Solte aqui as exportações de conversas do WhatsApp / Telegram (arquivos ZIP ou uma pasta com vários ZIPs)',
     'step2.addZip': 'Adicionar arquivos ZIP…', 'step2.addDir': 'Adicionar pasta…',
     'step2.openFirst': 'Abra primeiro o backup do Signal.',
     'step2.reading': 'Lendo as exportações…', 'step2.readingFile': 'Lendo {name} …',
@@ -744,6 +756,8 @@
     'priv.lockedIdle': 'Bloqueado após {n} minutos sem atividade: a chave e as conversas abertas foram apagadas da memória. Abra o backup novamente para continuar.',
     'priv.lockedManual': 'Chave esquecida e dados apagados da memória. Abra o backup novamente para continuar.',
     'err.needScratchFolder': 'Escolha uma pasta para os arquivos temporários cifrados.',
+    'card.locked': 'Esta exportação está protegida por senha. Digite a senha que o Telegram mostrou ao criar a exportação.', 'card.password': 'Senha', 'card.unlock': 'Desbloquear',
+    'err.exportPassword': 'Esta exportação está protegida por senha – digite a senha dela.', 'err.exportPasswordWrong': 'Senha incorreta para esta exportação.',
     'err.uploadTooLarge': 'Este arquivo é grande demais para o navegador: use o aplicativo de desktop ou a linha de comando.',
   };
 
@@ -761,7 +775,7 @@
     'step1.browserDrop': 'Браузер не сообщает расположение перетащенной папки — вставьте путь к папке в поле выше (в настольном приложении перетаскивание работает).',
     'browse': 'Обзор…',
     'step2.title': 'Чаты для импорта',
-    'step2.drop': 'Перетащите сюда экспорт чатов WhatsApp (ZIP-файлы или папку с несколькими ZIP)',
+    'step2.drop': 'Перетащите сюда экспорт чатов WhatsApp / Telegram (ZIP-файлы или папку с несколькими ZIP)',
     'step2.addZip': 'Добавить ZIP-файлы…', 'step2.addDir': 'Добавить папку…',
     'step2.openFirst': 'Сначала откройте резервную копию Signal.',
     'step2.reading': 'Чтение экспортов…', 'step2.readingFile': 'Чтение {name} …',
@@ -848,6 +862,8 @@
     'priv.lockedIdle': 'Заблокировано после {n} мин бездействия: ключ и открытые чаты стёрты из памяти. Откройте резервную копию снова, чтобы продолжить.',
     'priv.lockedManual': 'Ключ забыт, данные стёрты из памяти. Откройте резервную копию снова, чтобы продолжить.',
     'err.needScratchFolder': 'Выберите папку для зашифрованных временных файлов.',
+    'card.locked': 'Этот экспорт защищён паролем. Введите пароль, который Telegram показал при создании экспорта.', 'card.password': 'Пароль', 'card.unlock': 'Открыть',
+    'err.exportPassword': 'Этот экспорт защищён паролем – введите его.', 'err.exportPasswordWrong': 'Неверный пароль для этого экспорта.',
     'err.uploadTooLarge': 'Этот файл слишком велик для браузера – используйте приложение для компьютера или командную строку.',
   };
 
@@ -865,7 +881,7 @@
     'step1.browserDrop': 'المتصفح لا يكشف موقع المجلد المُفلَت – الصق مسار المجلد في الحقل أعلاه (تطبيق سطح المكتب يدعم الإفلات).',
     'browse': 'استعراض…',
     'step2.title': 'المحادثات المراد استيرادها',
-    'step2.drop': 'أفلت هنا ملفات تصدير محادثات WhatsApp (ملفات ZIP أو مجلداً يحوي عدة ملفات ZIP)',
+    'step2.drop': 'أفلت هنا ملفات تصدير محادثات WhatsApp / Telegram (ملفات ZIP أو مجلداً يحوي عدة ملفات ZIP)',
     'step2.addZip': 'إضافة ملفات ZIP…', 'step2.addDir': 'إضافة مجلد…',
     'step2.openFirst': 'افتح نسخة Signal الاحتياطية أولاً.',
     'step2.reading': 'جارٍ قراءة ملفات التصدير…', 'step2.readingFile': 'جارٍ قراءة {name} …',
@@ -952,6 +968,8 @@
     'priv.lockedIdle': 'أُقفل بعد {n} دقيقة بلا نشاط: مُسح المفتاح والمحادثات المفتوحة من الذاكرة. افتح النسخة الاحتياطية مجدداً للمتابعة.',
     'priv.lockedManual': 'نُسي المفتاح ومُسحت البيانات من الذاكرة. افتح النسخة الاحتياطية مجدداً للمتابعة.',
     'err.needScratchFolder': 'اختر مجلداً للملفات المؤقتة المشفّرة.',
+    'card.locked': 'هذا التصدير محمي بكلمة مرور. أدخل كلمة المرور التي عرضها Telegram عند إنشاء التصدير.', 'card.password': 'كلمة المرور', 'card.unlock': 'فتح',
+    'err.exportPassword': 'هذا التصدير محمي بكلمة مرور – أدخل كلمة المرور.', 'err.exportPasswordWrong': 'كلمة المرور غير صحيحة لهذا التصدير.',
     'err.uploadTooLarge': 'هذا الملف أكبر من أن يعالجه المتصفح – استخدم تطبيق سطح المكتب أو سطر الأوامر.',
   };
 
@@ -969,7 +987,7 @@
     'step1.browserDrop': 'ব্রাউজার ছেড়ে দেওয়া ফোল্ডারের অবস্থান জানায় না – অনুগ্রহ করে উপরের ঘরে ফোল্ডারের পাথ পেস্ট করুন (ডেস্কটপ অ্যাপে ড্রপ কাজ করে)।',
     'browse': 'ব্রাউজ করুন…',
     'step2.title': 'ইমপোর্ট করার চ্যাট',
-    'step2.drop': 'WhatsApp চ্যাট এক্সপোর্ট এখানে ছেড়ে দিন (ZIP ফাইল, বা কয়েকটি ZIP-সহ ফোল্ডার)',
+    'step2.drop': 'WhatsApp / Telegram চ্যাট এক্সপোর্ট এখানে ছেড়ে দিন (ZIP ফাইল, বা কয়েকটি ZIP-সহ ফোল্ডার)',
     'step2.addZip': 'ZIP ফাইল যোগ করুন…', 'step2.addDir': 'ফোল্ডার যোগ করুন…',
     'step2.openFirst': 'আগে Signal ব্যাকআপ খুলুন।',
     'step2.reading': 'এক্সপোর্ট পড়া হচ্ছে…', 'step2.readingFile': '{name} পড়া হচ্ছে …',
@@ -1056,6 +1074,8 @@
     'priv.lockedIdle': '{n} মিনিট নিষ্ক্রিয় থাকায় লক হয়েছে: কী এবং খোলা চ্যাটগুলো মেমরি থেকে মুছে ফেলা হয়েছে। চালিয়ে যেতে ব্যাকআপ আবার খুলুন।',
     'priv.lockedManual': 'কী ভুলে যাওয়া হয়েছে এবং ডেটা মেমরি থেকে মুছে ফেলা হয়েছে। চালিয়ে যেতে ব্যাকআপ আবার খুলুন।',
     'err.needScratchFolder': 'এনক্রিপ্টেড অস্থায়ী ফাইলের জন্য একটি ফোল্ডার বেছে নিন।',
+    'card.locked': 'এই এক্সপোর্টটি পাসওয়ার্ড দিয়ে সুরক্ষিত। এক্সপোর্ট তৈরির সময় Telegram যে পাসওয়ার্ড দেখিয়েছিল তা লিখুন।', 'card.password': 'পাসওয়ার্ড', 'card.unlock': 'আনলক করুন',
+    'err.exportPassword': 'এই এক্সপোর্টটি পাসওয়ার্ড দিয়ে সুরক্ষিত – পাসওয়ার্ড লিখুন।', 'err.exportPasswordWrong': 'এই এক্সপোর্টের পাসওয়ার্ড ভুল।',
     'err.uploadTooLarge': 'এই ফাইলটি ব্রাউজারের জন্য খুব বড় – ডেস্কটপ অ্যাপ বা কমান্ড লাইন ব্যবহার করুন।',
   };
 
@@ -1073,7 +1093,7 @@
     'step1.browserDrop': 'براؤزر چھوڑے گئے فولڈر کا مقام نہیں بتاتا – براہِ کرم فولڈر کا راستہ اوپر والے خانے میں پیسٹ کریں (ڈیسک ٹاپ ایپ میں ڈراپ کام کرتا ہے)۔',
     'browse': 'براؤز کریں…',
     'step2.title': 'درآمد کی جانے والی چیٹس',
-    'step2.drop': 'WhatsApp چیٹ ایکسپورٹس یہاں چھوڑیں (ZIP فائلیں، یا کئی ZIP والا فولڈر)',
+    'step2.drop': 'WhatsApp / Telegram چیٹ ایکسپورٹس یہاں چھوڑیں (ZIP فائلیں، یا کئی ZIP والا فولڈر)',
     'step2.addZip': 'ZIP فائلیں شامل کریں…', 'step2.addDir': 'فولڈر شامل کریں…',
     'step2.openFirst': 'پہلے Signal بیک اپ کھولیں۔',
     'step2.reading': 'ایکسپورٹس پڑھی جا رہی ہیں…', 'step2.readingFile': '{name} پڑھا جا رہا ہے …',
@@ -1160,6 +1180,8 @@
     'priv.lockedIdle': '{n} منٹ غیر فعال رہنے کے بعد لاک: کی اور کھلی ہوئی چیٹس میموری سے مٹا دی گئیں۔ جاری رکھنے کے لیے بیک اپ دوبارہ کھولیں۔',
     'priv.lockedManual': 'کی بھلا دی گئی اور ڈیٹا میموری سے مٹا دیا گیا۔ جاری رکھنے کے لیے بیک اپ دوبارہ کھولیں۔',
     'err.needScratchFolder': 'براہِ کرم انکرپٹڈ عارضی فائلوں کے لیے فولڈر منتخب کریں۔',
+    'card.locked': 'یہ ایکسپورٹ پاس ورڈ سے محفوظ ہے۔ ایکسپورٹ بناتے وقت Telegram نے جو پاس ورڈ دکھایا تھا وہ درج کریں۔', 'card.password': 'پاس ورڈ', 'card.unlock': 'کھولیں',
+    'err.exportPassword': 'یہ ایکسپورٹ پاس ورڈ سے محفوظ ہے – پاس ورڈ درج کریں۔', 'err.exportPasswordWrong': 'اس ایکسپورٹ کا پاس ورڈ غلط ہے۔',
     'err.uploadTooLarge': 'یہ فائل براؤزر کے لیے بہت بڑی ہے – ڈیسک ٹاپ ایپ یا کمانڈ لائن استعمال کریں۔',
   };
 

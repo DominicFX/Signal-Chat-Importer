@@ -79,6 +79,7 @@ export function createServer({ pickPath = null, prefsPath = null, idleMinutes = 
   }));
 
   const view = (e) => {
+    if (!e.info) return { id: e.id, fileName: e.fileName, needsPassword: true }; // a password-protected export that is not unlocked yet
     const sug = !session ? null : e.info.isGroup ? suggestGroup(e.info.groupName ?? e.info.title, session.summary.chats)
       : suggestTarget({ phones: e.info.phones, names: e.info.names }, session.summary.chats);
     return {
@@ -95,22 +96,30 @@ export function createServer({ pickPath = null, prefsPath = null, idleMinutes = 
     return e.loaded.get(k);
   };
 
+  /** Read the export and describe it. The password is only used here to derive keys; it is not kept. */
+  const describe = (e, tz, password) => {
+    const zone = checkTimeZone(tz || 'Europe/Berlin');
+    const { info, loaded } = describeExport(e.prep.source, e.prep.dir, e.fileName, { timeZone: zone, password });
+    e.info = info; e.loaded = new Map([[`|${tz || ''}`, loaded]]);
+  };
   const addExport = async (p, tz) => {
     const fileName = p.startsWith('upload:') ? (uploads.get(p) ?? 'export.zip') : path.basename(p);
     const prep = await prepareExport(p.startsWith('upload:') ? { zipSource: scratch.source(p.slice(7)) } : p, 'auto');
-    const zone = checkTimeZone(tz || 'Europe/Berlin');
-    const { info, loaded } = describeExport(prep.source, prep.dir, fileName, { timeZone: zone });
-    const e = { id: String(nextId++), fileName, prep, info, loaded: new Map([[`|${tz || ''}`, loaded]]) };
+    const e = { id: String(nextId++), fileName, prep, info: null, loaded: new Map() };
+    try { describe(e, tz, null); } catch (err) {
+      if (err.code !== 'exportPassword') { prep.cleanup(); throw err; } // a protected export waits for its password in the list
+    }
     exports.set(e.id, e);
     return e;
   };
+  const unlocked = (e) => { if (!e?.info) throw new UserError(e ? 'exportPassword' : 'exportNotFound'); return e; };
 
   /** A dropped path may be an export (ZIP or folder) or a folder that contains several export ZIPs. */
   const expandPath = (p) => {
     if (typeof p === 'string' && p.startsWith('upload:')) { if (!uploads.has(p)) throw new UserError('exportRemoved'); return [p]; }
     const abs = path.resolve(p);
     if (!fs.existsSync(abs)) throw new UserError('notFound', { path: abs });
-    if (fs.statSync(abs).isDirectory() && !SOURCES.some((s) => fs.existsSync(path.join(abs, s.marker)))) {
+    if (fs.statSync(abs).isDirectory() && !SOURCES.some((s) => (s.markers ?? [s.marker]).some((m) => fs.existsSync(path.join(abs, m))))) {
       const zips = fs.readdirSync(abs).filter((f) => f.toLowerCase().endsWith('.zip')).map((f) => path.join(abs, f));
       if (zips.length) return zips;
     }
@@ -120,6 +129,7 @@ export function createServer({ pickPath = null, prefsPath = null, idleMinutes = 
   const toJobs = (jobs) => jobs.filter((j) => j.include !== false).map((j) => {
     const e = exports.get(String(j.id));
     if (!e) throw new UserError('exportRemoved');
+    unlocked(e);
     const me = j.me || e.info.me || null;
     return {
       label: e.info.title, exportDir: e.prep.dir, source: e.prep.source, me, timeZone: j.tz || undefined, stickers: j.stickers || undefined,
@@ -163,9 +173,14 @@ export function createServer({ pickPath = null, prefsPath = null, idleMinutes = 
       if (e) { e.prep.cleanup(); exports.delete(e.id); }
       return {};
     },
-    async '/api/exports/settings'({ id, me, tz }) {
+    async '/api/exports/unlock'({ id, password, tz }) {
       const e = exports.get(String(id));
       if (!e) throw new UserError('exportNotFound');
+      if (!e.info) describe(e, tz, password); // wrong password: stays locked, the card asks again
+      return view(e);
+    },
+    async '/api/exports/settings'({ id, me, tz }) {
+      const e = unlocked(exports.get(String(id)));
       const { info } = describeExport(e.prep.source, e.prep.dir, e.fileName, { me: me || null, timeZone: checkTimeZone(tz || 'Europe/Berlin') });
       return { counts: info.counts, firstTs: info.firstTs, lastTs: info.lastTs, me: info.me, warnings: info.warnings };
     },
@@ -173,6 +188,7 @@ export function createServer({ pickPath = null, prefsPath = null, idleMinutes = 
       const e = exports.get(String(id));
       const chat = session?.summary.chats.find((c) => c.chatId === BigInt(chatId));
       if (!e || !chat) throw new UserError('groupNotFound');
+      unlocked(e);
       const senders = e.info.senders.filter((n) => n !== (me || e.info.me));
       return { suggestions: suggestMembers(senders, chat.recipient?.members ?? []) };
     },

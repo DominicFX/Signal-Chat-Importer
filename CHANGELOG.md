@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+New: Telegram
+- Telegram Desktop HTML export, also the password-protected variant (password asked in the card, keys only in RAM).
+- Texts with styles and links, voice messages, stickers, GIFs, photos, files, locations, polls; replies and forwards as a prefix line.
+- Groups are recognized from the member line in the page header (a group of two is no longer taken for a chat of two).
+- Reactions are not imported (the export does not say who reacted); their number is reported as a warning.
+- Verified with three real German exports only (a bot chat, a normal chat with texts and a small group); many cases are untested (see README).
+- A protected export shows a locked card that asks for the password; creating the backup is disabled until every card is unlocked.
+
+Changes
+- Cleaning up an export now also forgets its keys (not only closing the ZIP file).
+- Tests no longer leave temporary folders behind.
+
 ## 0.3.0
 
 Security and privacy

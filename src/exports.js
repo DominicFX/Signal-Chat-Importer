@@ -3,8 +3,8 @@ import path from 'node:path';
 import { findPhones, titleFromFileName } from './matching.js';
 
 /** Load an export with the given settings and summarize it. `loaded` is kept so it need not be parsed again. */
-export function describeExport(source, dir, fileName, { me = null, timeZone = 'Europe/Berlin' } = {}) {
-  const loaded = source.load(dir, { me, timeZone });
+export function describeExport(source, dir, fileName, { me = null, timeZone = 'Europe/Berlin', password = null } = {}) {
+  const loaded = source.load(dir, { me, timeZone, password });
   const counts = {};
   let first = Infinity, last = -Infinity;
   for (const m of loaded.messages) {

@@ -9,11 +9,12 @@ import { MessageBackupKey } from '@signalapp/libsignal-client/dist/MessageBackup
 import { writeSnapshot } from '../src/backup.js';
 import { enc } from '../src/protobuf.js';
 import { prepareExport, runJobs } from '../src/pipeline.js';
+import { mkTmp } from './helpers/tmp.js';
 
 // The output holds a private copy of the whole chat history: every file must be owner-only, and the files of
 // the existing backup must be real copies (a hard link would share the original's permissions).
 test('output: all files owner-only, old media copied (not linked), original untouched', { skip: process.platform === 'win32' }, async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-out-'));
+  const root = mkTmp('sci-out-');
   try {
     const aep = AccountEntropyPool.generate();
     const backupKey = AccountEntropyPool.deriveBackupKey(aep), backupId = crypto.randomBytes(16);

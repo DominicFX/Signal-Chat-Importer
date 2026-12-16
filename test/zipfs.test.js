@@ -8,6 +8,7 @@ import { ZipFS, DirFS, openExport, ZIP_LIMITS, safeEntryName } from '../src/zipf
 import { prepareExport } from '../src/pipeline.js';
 import { createAttachmentFactory } from '../src/media.js';
 import { parseChat } from '../src/sources/whatsapp.js';
+import { mkTmp } from './helpers/tmp.js';
 
 /** A small ZIP writer for tests: stored or deflated entries, UTF-8 flag, ZIP64 records, and deliberately broken fields. */
 function makeZip(entries, { zip64 = false } = {}) {
@@ -46,11 +47,11 @@ function makeZip(entries, { zip64 = false } = {}) {
 test('ZIP reader: stored and deflated entries, UTF-8 names, folders, Unicode-insensitive lookup', () => {
   const big = 'x'.repeat(100000);
   const zip = ZipFS.fromBuffer(makeZip([
-    { name: '_chat.txt', data: 'hallo', deflate: true }, { name: 'Bericht Müller 日本語.pdf', data: 'PDF' },
+    { name: '_chat.txt', data: 'hallo', deflate: true }, { name: 'Bericht Schüler 日本語.pdf', data: 'PDF' },
     { name: 'inner/_chat.txt', data: 'x' }, { name: 'big.bin', data: big, deflate: true }, { name: 'e\u0301.txt', data: 'accent' }, { name: 'empty.txt', data: '' },
   ]));
   assert.equal(zip.readText('_chat.txt'), 'hallo');
-  assert.equal(zip.readText('Bericht Müller 日本語.pdf'), 'PDF');
+  assert.equal(zip.readText('Bericht Schüler 日本語.pdf'), 'PDF');
   assert.equal(zip.read('big.bin').length, 100000);
   assert.equal(zip.read('empty.txt').length, 0);
   assert.equal(zip.resolve('\u00e9.txt'), 'e\u0301.txt', 'composed name finds the decomposed entry');
@@ -97,7 +98,7 @@ test('ZIP reader distrusts the file: wrong size, wrong checksum, bombs, damage, 
 });
 
 test('folder export: same interface, nothing outside the folder', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-dirfs-'));
+  const dir = mkTmp('sci-dirfs-');
   fs.writeFileSync(path.join(dir, '_chat.txt'), 'chat'); fs.mkdirSync(path.join(dir, 'sub')); fs.writeFileSync(path.join(dir, 'sub', 'a.txt'), 'a');
   const d = openExport(dir);
   assert.ok(d instanceof DirFS);
@@ -112,7 +113,7 @@ test('folder export: same interface, nothing outside the folder', () => {
 
 test('importing a ZIP export leaves no plain copy of the chat or its media on disk', async () => {
   // Point the system temp folder at an empty folder, run the whole read path, and search everything left behind.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-canary-'));
+  const tmp = mkTmp('sci-canary-');
   const oldTmp = process.env.TMPDIR; process.env.TMPDIR = tmp;
   const CANARY = 'CANARY-5c2e9f1b-chat-text', MEDIA = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from('IHDR'), Buffer.alloc(4, 1), Buffer.alloc(4, 1), Buffer.from('CANARY-media-bytes-77ab')]);
   const zipFile = path.join(tmp, 'export.zip'); // the user's own file; it is allowed to contain plain data

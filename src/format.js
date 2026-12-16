@@ -68,7 +68,8 @@ export const plainText = (t) => formatWhatsApp(t).text;
 
 /** Signal `Text` message (body + style ranges) for a WhatsApp text. */
 export function textBody(text, { always = false } = {}) {
-  const { text: body, ranges } = formatWhatsApp(text);
+  // `text` is either WhatsApp-style text (markup is converted) or { text, ranges } that already carries Signal styles
+  const { text: body, ranges } = typeof text === 'object' && text !== null ? text : formatWhatsApp(text);
   return enc.msg(2, [
     enc.str(1, body, always),
     ...ranges.map((r) => enc.msg(2, [enc.uint(1, r.start), enc.uint(2, r.length), enc.uint(4, r.style)])),

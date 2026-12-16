@@ -1,7 +1,7 @@
 # Signal Chat Importer
 
 Move chats from other messengers into a **local Signal backup**. Signal Chat Importer reads an export of your old chat
-(currently WhatsApp on iPhone), inserts the messages and media into an existing Signal chat, and writes a new
+(WhatsApp on iPhone, and Telegram Desktop's HTML export), inserts the messages and media into an existing Signal chat, and writes a new
 backup folder that you can restore in Signal (8.30 or newer). Everything runs on your computer - nothing is uploaded -
 and your original backup is never modified.
 
@@ -22,7 +22,8 @@ and your original backup is never modified.
 |---|---|
 | WhatsApp, iPhone export (ZIP with `_chat.txt`), **German** | works, tested with real exports |
 | WhatsApp, iPhone export, English | best-effort strings, **untested** - samples welcome |
-| Telegram (Telegram Desktop "Export chat history", JSON) | planned |
+| Telegram Desktop, "Export chat history" as **HTML**, with or without the export password, German | reads real exports of a bot chat, a two-person chat (texts only) and a small group chat; **little tested** (see below) |
+| Telegram, other languages, JSON format | **untested** / not supported yet - samples welcome |
 | More | see [CONTRIBUTING.md](CONTRIBUTING.md) - a source is one small file |
 
 ## Usage
@@ -56,6 +57,23 @@ one chat in time order and every message that is present in more than one export
 **Group chats:** a group export can be added to an **existing Signal group** (a Signal group cannot be created from a
 backup file - create it in Signal first and make a new backup). The tool suggests the group by name and asks you which
 member of the Signal group each person in the export is (suggested by phone number or name).
+
+**Telegram.** In Telegram Desktop: open the chat, menu, *Export chat history*, format *HTML* (the default), tick the media
+you want. If the export is protected, Telegram shows a **password** when it is created; the card in this program asks for
+that password and the export stays encrypted on disk and in memory except for the part being read (the password and the
+derived keys are kept only while the export is open and are wiped when you remove the card, lock the program or quit).
+A Telegram export carries **no phone numbers**, so a chat from Telegram is added to an existing Signal chat or you type
+the number for a new one. Verified with one real export (a bot chat, German): texts with styles and links, a voice message,
+an animated sticker (`.tgs`, imported as a file because Signal cannot show it), a GIF (as video), a location (as text with a
+map link), a poll (as readable text), a file; and, from a normal two-person chat, plain texts in both directions
+(14 messages, the sender and "me" were recognized); and, from a small group (one member who wrote), 7 photos (an album of
+five and two with captions), a video sent as a file with a caption, bold / strikethrough / spoiler / monospace / italic, a
+link, an edited and a pinned message and a poll with an explanation. The group was recognized from the "N members" line of the
+page header and imported into an existing Signal group (a Signal group cannot be created from a backup file); "who am I" is
+not written in a group export, so you choose it. Service lines ("group created", "video chat started/ended", "pinned a
+message") are not imported. Underline and block quotes have no Signal equivalent and stay plain text. **Not verified** because the sample had none of them: photos and videos
+in normal chats, replies and forwards (written as a short `↩`/`↪` line in front of the text), calls, groups with several people who wrote (matching their members to Signal contacts), channels, exports in other Telegram languages, exports split into several `messages2.html` pages, the JSON format, and
+restoring the result in the Signal app (the validation and attachment checks pass).
 
 Before anything is written, each card shows a **preview**: how many messages are new and how many are
 **duplicates** that already exist in the Signal chat (same sender, same second, same text/kind) and will be skipped.
@@ -155,6 +173,13 @@ only one contact card per message (see the table).
 - Voice messages need ffmpeg (installed via `ffmpeg-static`, otherwise `ffmpeg` must be on your `PATH`).
   Without it they stay Ogg/Opus, which iOS probably cannot play. Converting needs one short-lived plain working file
   (RAM disk or the folder you choose); switch conversion off to avoid it.
+- Telegram: reactions (a heart under a message, ...) are **not imported**: the export lists only the emoji and a count, not
+  who reacted, so they cannot be placed correctly; the program reports how many were skipped.
+- Telegram: the export is read from Telegram Desktop's HTML output only. The viewer encryption ("TGX1") is implemented from
+  the export's own viewer script; other Telegram versions may use something different and would be reported as damaged.
+  Animated stickers (`.tgs`) are files, not Signal stickers. Dates are read as local time (Telegram writes none) - set the
+  time zone to where the export was made. A forwarded or replied message shows the original sender and text only as a
+  prefix line, not as a real Signal reply.
 - Call outcomes are derived from the status text of the export; only the German texts seen so far are known
   ("Keine Antwort", "Beendet", "Auf einem anderen Gerät entgegengenommen"). Others are reported as warnings.
 - Style positions count UTF-16 code units (like Signal's own apps do, as far as I know); the Signal sample had only plain
@@ -174,6 +199,7 @@ only one contact card per message (see the table).
 - `src/sources/` - one parser per messenger, all producing the same normalized message list
 - `src/backup.js` - key derivation, decryption/encryption of `main`, validation with libsignal
 - `src/zipfs.js` - reads ZIP exports in place with limits; `src/scratch.js` - encrypted temporary storage
+- `src/tgx.js` - Telegram's password-protected export container; `src/html.js` - small tolerant HTML reader; `src/sources/telegram.js` - the Telegram source
 - `src/importer.js`, `src/media.js` - builds Signal messages, encrypted attachments, new chats and the duplicate check
 - `src/matching.js` - suggests the target chat / group / group member (phone number, name)
 - `src/format.js` - WhatsApp markup -> Signal text styles; `src/vcard.js`, `src/bodies.js` - contact cards and polls
@@ -181,7 +207,7 @@ only one contact card per message (see the table).
 - `src/verify.js` - decrypts every written attachment again and compares hashes
 - `src/server.js` + `ui/`, `electron/` - local UI (bound to `127.0.0.1`, one-time start link, session cookie, CSP)
 
-Run the tests with `npm test`. Never commit real chats, backups or keys (see `.gitignore`).
+Run the tests with `npm test` (the test data are invented; the Telegram tests build their own protected exports). Never commit real chats, backups or keys (see `.gitignore`).
 
 ## License
 

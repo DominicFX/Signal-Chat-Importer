@@ -12,7 +12,7 @@ test('registry: detects an export directly in the folder and one level deeper', 
   const a = tmp(); fs.writeFileSync(path.join(a, '_chat.txt'), 'x');
   assert.equal(detectSource(a).source.id, 'whatsapp');
   const b = tmp(); fs.mkdirSync(path.join(b, 'inner')); fs.writeFileSync(path.join(b, 'inner', '_chat.txt'), 'x');
-  assert.equal(detectSource(b).dir, path.join(b, 'inner'));
+  assert.equal(detectSource(b).dir.root, path.join(b, 'inner'));
 });
 
 test('registry: clear errors for unknown source and unrecognized folder', () => {

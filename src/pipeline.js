@@ -1,26 +1,29 @@
 // Overall flow: read backup -> insert chat from any source -> write new snapshot -> verify.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { UserError } from './errors.js';
 import { deriveKeys, readFrames, summarize, writeSnapshot, validateMain } from './backup.js';
 import { buildFrames, createContactChat, phoneDigits } from './importer.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
-import { extractZip } from './zip.js';
+import { ZipFS, openExport } from './zipfs.js';
 import { detectSource } from './sources/index.js';
 
-/** Hard-link media files (files/) into the output, copy if linking is not possible. */
+/**
+ * Carry the media files (files/) of the existing backup over into the output as private copies (mode 0600).
+ * Hard links are not used: they would share the permissions of the original files and tie the output to them.
+ */
 function mirrorFiles(srcFilesDir, dstFilesDir) {
   if (!fs.existsSync(srcFilesDir)) return 0;
   let n = 0;
   for (const d of fs.readdirSync(srcFilesDir, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
-    fs.mkdirSync(path.join(dstFilesDir, d.name), { recursive: true });
+    fs.mkdirSync(path.join(dstFilesDir, d.name), { recursive: true, mode: 0o700 });
     for (const f of fs.readdirSync(path.join(srcFilesDir, d.name))) {
       const src = path.join(srcFilesDir, d.name, f), dst = path.join(dstFilesDir, d.name, f);
       if (fs.existsSync(dst)) continue;
-      try { fs.linkSync(src, dst); } catch { fs.copyFileSync(src, dst); }
+      fs.copyFileSync(src, dst, fs.constants.COPYFILE_FICLONE);
+      fs.chmodSync(dst, 0o600);
       n++;
     }
   }
@@ -28,22 +31,18 @@ function mirrorFiles(srcFilesDir, dstFilesDir) {
 }
 
 /**
- * Turn a chosen export (ZIP or folder) into a readable folder and detect its source.
- * Call `cleanup()` when done - it removes the temporary extraction folder, if any.
+ * Open a chosen export (ZIP, ZIP held in memory, or folder) and detect its source. Nothing is extracted to disk:
+ * the chat and its attachments are read in place (see zipfs.js). `dir` is the export file system to pass on.
+ * Call `cleanup()` when done - it closes the file.
+ * @param {string|{buffer: Buffer}|{zipSource: object}} exportPath a path, `{ buffer }` for a ZIP held in memory, or `{ zipSource }` for any random-access byte source
  */
 export async function prepareExport(exportPath, sourceId = 'auto') {
-  const abs = path.resolve(exportPath);
-  let tmp = null, root = abs;
-  if (abs.toLowerCase().endsWith('.zip')) {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'signal-chat-importer-'));
-    await extractZip(abs, tmp);
-    root = tmp;
-  }
+  const root = exportPath?.zipSource ? ZipFS.fromSource(exportPath.zipSource) : exportPath?.buffer ? ZipFS.fromBuffer(exportPath.buffer) : openExport(exportPath);
   try {
     const { source, dir } = detectSource(root, sourceId);
-    return { source, dir, cleanup: () => { if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); } };
+    return { source, dir, cleanup: () => root.close() };
   } catch (e) {
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+    root.close();
     throw e;
   }
 }
@@ -105,7 +104,7 @@ export async function runJobs(o) {
           res.createdChat = { name: job.target.name, phone: `+${digits}` };
         }
       }
-      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker' });
+      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null });
       const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
       if (chat.recipient?.type === 'group') {
         // Every sender of the export (except you) must be matched with a member of the Signal group.
@@ -137,18 +136,18 @@ export async function runJobs(o) {
   // Output goes to its own folder; the originals stay untouched.
   const parent = path.dirname(o.snapshotDir);
   const outParent = path.join(o.outDir, 'SignalBackups');
-  fs.mkdirSync(outParent, { recursive: true });
+  fs.mkdirSync(outParent, { recursive: true, mode: 0o700 });
   out.linkedMedia = mirrorFiles(path.join(parent, 'files'), path.join(outParent, 'files'));
   for (const { name, blob } of blobs) {
     const d = path.join(outParent, 'files', name.slice(0, 2));
-    fs.mkdirSync(d, { recursive: true });
-    fs.writeFileSync(path.join(d, name), blob);
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(d, name), blob, { mode: 0o600 });
   }
   const oldIndex = fs.existsSync(path.join(o.snapshotDir, 'files')) ? fs.readFileSync(path.join(o.snapshotDir, 'files')) : Buffer.alloc(0);
   const filesIndex = Buffer.concat([oldIndex, ...blobs.map((b) => indexEntry(b.name))]);
   const written = writeSnapshot(outParent, working, { mbk: k.mbk, metaKey: k.metaKey, backupId: k.backupId, filesIndex });
   out.validation = await validateMain(written.main, k.mbk);
-  out.verification = verifySnapshot(written.dir, o.key);
+  out.verification = verifySnapshot(written.dir, o.session?.k ?? o.key);
   out.outSnapshot = written.dir;
   out.newMedia = blobs.length;
   return out;
@@ -157,7 +156,7 @@ export async function runJobs(o) {
 /** Single-chat import (used by the command line). */
 export async function importChat(o) {
   const r = await runJobs({
-    snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir,
+    snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir, convertVoice: o.convertVoice, scratchDir: o.scratchDir,
     jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, target: { mode: 'existing', chatId: o.chatId } }],
   });
   if (r.results[0].error) throw new Error(r.results[0].error);

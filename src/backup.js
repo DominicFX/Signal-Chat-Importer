@@ -161,11 +161,12 @@ export function summarize(frames) {
 export function writeSnapshot(outParent, frames, { mbk, metaKey, backupId, filesIndex }) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, (c) => (c === 'T' ? '-' : c === '-' ? '-' : '-')).slice(0, 19);
   const dir = path.join(outParent, `signal-backup-${stamp}`);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const main = buildMain(frames, mbk);
-  fs.writeFileSync(path.join(dir, 'main'), main);
-  fs.writeFileSync(path.join(dir, 'metadata'), buildMetadata(metaKey, backupId));
-  fs.writeFileSync(path.join(dir, 'files'), filesIndex ?? Buffer.alloc(0));
+  const own = { mode: 0o600 }; // the output is encrypted, but only its owner needs to read it
+  fs.writeFileSync(path.join(dir, 'main'), main, own);
+  fs.writeFileSync(path.join(dir, 'metadata'), buildMetadata(metaKey, backupId), own);
+  fs.writeFileSync(path.join(dir, 'files'), filesIndex ?? Buffer.alloc(0), own);
   return { dir, main };
 }
 

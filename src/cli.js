@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Command line. Pass the recovery key via the SIGNAL_KEY environment variable
-// (not as an argument, otherwise it ends up in your shell history).
+// Command line. The recovery key is never taken as an argument (it would end up in your shell history and in the
+// process list). Give it by typing it when asked (not echoed), through the SIGNAL_KEY environment variable (removed
+// from this process' environment right after reading), or with --key-file=<file> (keep that file private).
+import fs from 'node:fs';
 import path from 'node:path';
 import { findSnapshots } from './zip.js';
 import { inspectBackup, importChat, prepareExport } from './pipeline.js';
@@ -8,14 +10,44 @@ import { SOURCES } from './sources/index.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const opt = Object.fromEntries(rest.filter((a) => a.startsWith('--')).map((a) => { const [k, ...v] = a.slice(2).split('='); return [k, v.join('=') || true]; }));
-const key = process.env.SIGNAL_KEY;
 const usage = `Usage:
-  SIGNAL_KEY="..." node src/cli.js list   --backup=<folder>
-  SIGNAL_KEY="..." node src/cli.js import --backup=<folder> --export=<export.zip|folder> --chat=<chat id> --out=<output folder>
-                                          [--source=auto|${SOURCES.map((s) => s.id).join('|')}] [--me="Name"] [--tz=Europe/Berlin] [--stickers=sticker|image]`;
+  node src/cli.js list   --backup=<folder>
+  node src/cli.js import --backup=<folder> --export=<export.zip|folder> --chat=<chat id> --out=<output folder>
+                         [--source=auto|${SOURCES.map((s) => s.id).join('|')}] [--me="Name"] [--tz=Europe/Berlin] [--stickers=sticker|image]
+                         [--no-voice] [--work-dir=<folder>]
+The recovery key is asked for (not echoed). Instead: SIGNAL_KEY=... in the environment, or --key-file=<file>.
+--no-voice      keep voice messages as Ogg/Opus: then no plain working file is written at all
+--work-dir      folder for the short-lived working file of the voice conversion (default: RAM disk if there is one, else the system temp folder)`;
+
+/** Reads the key without echoing it to the terminal. */
+function askHidden(question) {
+  return new Promise((resolve, reject) => {
+    const input = process.stdin;
+    if (!input.isTTY) return reject(new Error('No recovery key given (use SIGNAL_KEY or --key-file, or run in a terminal).'));
+    process.stdout.write(question);
+    input.setRawMode(true); input.resume(); input.setEncoding('utf8');
+    let value = '';
+    const done = (fn, v) => { input.setRawMode(false); input.pause(); input.off('data', onData); process.stdout.write('\n'); fn(v); };
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n') return done(resolve, value.trim());
+        if (ch === '\u0003') return done(reject, new Error('Cancelled.'));
+        if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1); else value += ch;
+      }
+    };
+    input.on('data', onData);
+  });
+}
+async function getKey() {
+  const fromEnv = process.env.SIGNAL_KEY;
+  delete process.env.SIGNAL_KEY; // no other program started from here should inherit it
+  if (opt['key-file']) return fs.readFileSync(String(opt['key-file']), 'utf8').trim();
+  return fromEnv || askHidden('Signal recovery key (not shown): ');
+}
 
 async function main() {
-  if (!key || !opt.backup || !['list', 'import'].includes(cmd)) { console.log(usage); process.exit(1); }
+  if (!opt.backup || !['list', 'import'].includes(cmd)) { console.log(usage); process.exit(1); }
+  const key = await getKey();
   const snaps = findSnapshots(path.resolve(opt.backup));
   if (!snaps.length) throw new Error('No Signal backup (folder with main + metadata) found.');
   const snap = snaps[snaps.length - 1];
@@ -30,6 +62,7 @@ async function main() {
     const r = await importChat({
       snapshotDir: snap, key, exportDir: prep.dir, source: prep.source, outDir: path.resolve(opt.out), chatId: BigInt(opt.chat),
       me: opt.me === true ? undefined : opt.me, timeZone: opt.tz === true ? undefined : opt.tz, stickers: opt.stickers === true ? undefined : opt.stickers,
+      convertVoice: !opt['no-voice'], scratchDir: opt['work-dir'] === undefined || opt['work-dir'] === true ? null : path.resolve(String(opt['work-dir'])),
     });
     console.log(JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? v.toString() : v), 2));
     if (!r.validation.ok || r.verification.problems.length) process.exit(2);

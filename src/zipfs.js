@@ -1,0 +1,226 @@
+// Reads chat exports without extracting anything to disk.
+//
+// A chat export is a ZIP or a folder. Both are opened as an "export file system" with the same few methods, so the
+// rest of the program never needs a plain copy of the chat or its media on disk:
+//   names()            all file names (forward slashes, relative to the root)
+//   resolve(name)      the real name of a file, or null (also finds a name written with different Unicode
+//                      normalization; refuses names that point outside the export)
+//   has(name), read(name) -> Buffer, readText(name) -> string
+//   subdirs(), sub(dir)  top-level folders / a view rooted in one of them
+//   close()
+//
+// The ZIP reader is synchronous and small on purpose (stored and deflate entries, ZIP64), and it distrusts the file:
+// every offset and size is checked, an entry can never expand beyond the size it declares, the CRC is verified,
+// and absolute or "../" names are never offered.
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import buffer from 'node:buffer';
+
+/**
+ * ZIP file names have no reliable encoding. Chat exports from iPhones store UTF-8 names without setting the UTF-8
+ * flag, and reading those as the old DOS code page garbles every non-ASCII name (the chat then points to files
+ * that "do not exist"). So: flag set -> UTF-8; otherwise UTF-8 if the bytes are valid UTF-8; otherwise Latin-1.
+ */
+export function decodeZipName(raw, flags = 0) {
+  if (flags & 0x800) return raw.toString('utf8');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch { return raw.toString('latin1'); }
+}
+
+export const ZIP_LIMITS = {
+  maxEntries: 200_000,
+  maxEntryBytes: Math.min(buffer.constants.MAX_LENGTH, 2 * 1024 ** 3),
+  bombRatio: 1000,           // an entry above `bombMinBytes` that expands by more than this is refused
+  bombMinBytes: 64 * 1024 ** 2,
+};
+
+class FdSource {
+  constructor(fd, size) { this.fd = fd; this.size = size; }
+  read(off, len) {
+    if (off < 0 || len < 0 || off + len > this.size) throw new Error('ZIP file is truncated or damaged');
+    const b = Buffer.allocUnsafe(len);
+    for (let got = 0; got < len;) {
+      const n = fs.readSync(this.fd, b, got, len - got, off + got);
+      if (!n) throw new Error('ZIP file is truncated or damaged');
+      got += n;
+    }
+    return b;
+  }
+  close() { if (this.fd !== null) { fs.closeSync(this.fd); this.fd = null; } }
+}
+
+class BufferSource {
+  constructor(buf) { this.buf = buf; this.size = buf.length; }
+  read(off, len) {
+    if (off < 0 || len < 0 || off + len > this.size) throw new Error('ZIP file is truncated or damaged');
+    return this.buf.subarray(off, off + len);
+  }
+  close() { this.buf = null; }
+}
+
+const num = (big) => {
+  if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('ZIP file is damaged (size too large)');
+  return Number(big);
+};
+
+/** A ZIP name is only usable if it stays inside the export: no absolute paths, no drive letters, no "..". */
+export function safeEntryName(raw) {
+  if (raw.includes('\0')) return null;
+  const n = raw.replace(/\\/g, '/');
+  if (n.startsWith('/') || /^[A-Za-z]:/.test(n)) return null;
+  const parts = n.split('/').filter((p) => p !== '' && p !== '.');
+  if (!parts.length || parts.includes('..')) return null;
+  return parts.join('/');
+}
+
+function readCentralDirectory(src) {
+  const tailLen = Math.min(src.size, 22 + 0xffff);
+  const tail = src.read(src.size - tailLen, tailLen);
+  let eocd = -1;
+  for (let i = tail.length - 22; i >= 0; i--) if (tail.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('Not a ZIP file (end of central directory not found)');
+  let count = tail.readUInt16LE(eocd + 10), cdSize = tail.readUInt32LE(eocd + 12), cdOff = tail.readUInt32LE(eocd + 16);
+  if (count === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) { // ZIP64
+    const locAt = src.size - tailLen + eocd - 20;
+    const loc = locAt >= 0 ? src.read(locAt, 20) : null;
+    if (!loc || loc.readUInt32LE(0) !== 0x07064b50) throw new Error('ZIP64 end of central directory not found');
+    const z = src.read(num(loc.readBigUInt64LE(8)), 56);
+    if (z.readUInt32LE(0) !== 0x06064b50) throw new Error('ZIP64 end of central directory is damaged');
+    count = num(z.readBigUInt64LE(32)); cdSize = num(z.readBigUInt64LE(40)); cdOff = num(z.readBigUInt64LE(48));
+  }
+  if (count > ZIP_LIMITS.maxEntries) throw new Error(`ZIP file has too many entries (${count})`);
+  if (cdOff + cdSize > src.size) throw new Error('ZIP file is truncated or damaged');
+  const cd = src.read(cdOff, cdSize);
+  const entries = [];
+  for (let p = 0, i = 0; i < count; i++) {
+    if (p + 46 > cd.length || cd.readUInt32LE(p) !== 0x02014b50) throw new Error('ZIP central directory is damaged');
+    const flags = cd.readUInt16LE(p + 8), method = cd.readUInt16LE(p + 10), crc = cd.readUInt32LE(p + 16);
+    let comp = cd.readUInt32LE(p + 20), size = cd.readUInt32LE(p + 24), local = cd.readUInt32LE(p + 42);
+    const nl = cd.readUInt16LE(p + 28), el = cd.readUInt16LE(p + 30), cl = cd.readUInt16LE(p + 32);
+    if (p + 46 + nl + el + cl > cd.length) throw new Error('ZIP central directory is damaged');
+    const rawName = cd.subarray(p + 46, p + 46 + nl);
+    const extra = cd.subarray(p + 46 + nl, p + 46 + nl + el);
+    for (let q = 0; q + 4 <= extra.length;) { // ZIP64 extra field: only the fields that are 0xFFFFFFFF are present
+      const id = extra.readUInt16LE(q), len = extra.readUInt16LE(q + 2);
+      if (id === 0x0001) {
+        let r = q + 4;
+        const take = () => { const v = num(extra.readBigUInt64LE(r)); r += 8; return v; };
+        if (size === 0xffffffff) size = take();
+        if (comp === 0xffffffff) comp = take();
+        if (local === 0xffffffff) local = take();
+      }
+      q += 4 + len;
+    }
+    p += 46 + nl + el + cl;
+    const name = decodeZipName(rawName, flags);
+    if (name.endsWith('/')) continue; // folder entry
+    entries.push({ name, flags, method, crc, comp, size, local });
+  }
+  return entries;
+}
+
+/** A ZIP opened for reading. Use ZipFS.open(path) or ZipFS.fromBuffer(buf). */
+export class ZipFS {
+  constructor(src, prefix = '', shared = null) {
+    this.src = src; this.prefix = prefix;
+    if (shared) { this.files = shared.files; this.nfc = shared.nfc; this.skipped = shared.skipped; return; }
+    this.files = new Map(); this.nfc = new Map(); this.skipped = [];
+    for (const e of readCentralDirectory(src)) {
+      const safe = safeEntryName(e.name);
+      if (!safe) { this.skipped.push(e.name); continue; }
+      if (safe.startsWith('__MACOSX/')) continue;
+      if (this.files.has(safe)) continue; // the first entry of a name wins
+      this.files.set(safe, e);
+      if (!this.nfc.has(safe.normalize('NFC'))) this.nfc.set(safe.normalize('NFC'), safe);
+    }
+  }
+  static open(file) {
+    const fd = fs.openSync(file, 'r');
+    try { return new ZipFS(new FdSource(fd, fs.fstatSync(fd).size)); } catch (e) { fs.closeSync(fd); throw e; }
+  }
+  static fromBuffer(buf) { return new ZipFS(new BufferSource(buf)); }
+  /** @param {{size: number, read: Function, close: Function}} src any byte source with random access */
+  static fromSource(src) { return new ZipFS(src); }
+
+  get label() { return this.prefix || '(ZIP)'; }
+  names() { return [...this.files.keys()].filter((n) => n.startsWith(this.prefix)).map((n) => n.slice(this.prefix.length)); }
+  resolve(name) {
+    const safe = safeEntryName(path.posix.normalize(String(name).replace(/\\/g, '/')));
+    if (!safe) return null;
+    const full = this.prefix + safe;
+    if (this.files.has(full)) return safe;
+    const hit = this.nfc.get(full.normalize('NFC'));
+    return hit && hit.startsWith(this.prefix) ? hit.slice(this.prefix.length) : null;
+  }
+  has(name) { return this.resolve(name) !== null; }
+  read(name) {
+    const real = this.resolve(name);
+    if (real === null) throw new Error(`File not found in the export: ${name}`);
+    return this.#extract(this.files.get(this.prefix + real));
+  }
+  readText(name) { return this.read(name).toString('utf8'); }
+  subdirs() { return [...new Set(this.names().filter((n) => n.includes('/')).map((n) => n.split('/')[0]))]; }
+  sub(dir) { return new ZipFS(this.src, `${this.prefix}${dir}/`, this); }
+  close() { this.src.close(); }
+
+  #extract(e) {
+    if (e.flags & 1) throw new Error(`Encrypted ZIP entries are not supported: ${e.name}`);
+    if (e.method !== 0 && e.method !== 8) throw new Error(`Unsupported ZIP compression method ${e.method}: ${e.name}`);
+    if (e.size > ZIP_LIMITS.maxEntryBytes) throw new Error(`ZIP entry is too large: ${e.name}`);
+    if (e.size > ZIP_LIMITS.bombMinBytes && e.size / Math.max(1, e.comp) > ZIP_LIMITS.bombRatio) throw new Error(`ZIP entry expands suspiciously (possible ZIP bomb): ${e.name}`);
+    const head = this.src.read(e.local, 30);
+    if (head.readUInt32LE(0) !== 0x04034b50) throw new Error('ZIP local header is damaged');
+    const dataAt = e.local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+    const raw = this.src.read(dataAt, e.comp);
+    const out = e.method === 0 ? Buffer.from(raw) : zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, e.size) });
+    if (out.length !== e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`);
+    if (e.size > 0 && (zlib.crc32(out) >>> 0) !== e.crc) throw new Error(`ZIP entry is damaged (checksum): ${e.name}`);
+    return out;
+  }
+}
+
+/** A folder opened as an export. Names that point outside of it are refused. */
+export class DirFS {
+  constructor(root) { this.root = path.resolve(root); }
+  get label() { return this.root; }
+  #inside(p) { return p === this.root || p.startsWith(this.root + path.sep); }
+  names() {
+    const out = [];
+    const walk = (d, rel) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) walk(path.join(d, e.name), `${rel}${e.name}/`); else if (e.isFile()) out.push(rel + e.name);
+      }
+    };
+    walk(this.root, '');
+    return out;
+  }
+  resolve(name) {
+    const direct = path.resolve(this.root, String(name));
+    if (direct === this.root || !this.#inside(direct)) return null;
+    const rel = (p) => path.relative(this.root, p).split(path.sep).join('/');
+    if (fs.existsSync(direct) && fs.statSync(direct).isFile()) return rel(direct);
+    const parent = path.dirname(direct);
+    if (!fs.existsSync(parent)) return null;
+    const want = path.basename(direct).normalize('NFC');
+    const hit = fs.readdirSync(parent).find((f) => f.normalize('NFC') === want);
+    return hit && fs.statSync(path.join(parent, hit)).isFile() ? rel(path.join(parent, hit)) : null;
+  }
+  has(name) { return this.resolve(name) !== null; }
+  read(name) {
+    const real = this.resolve(name);
+    if (real === null) throw new Error(`File not found in the export: ${name}`);
+    return fs.readFileSync(path.join(this.root, real));
+  }
+  readText(name) { return this.read(name).toString('utf8'); }
+  subdirs() { return fs.readdirSync(this.root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); }
+  sub(dir) { return new DirFS(path.join(this.root, dir)); }
+  close() {}
+}
+
+/** Opens an export given as a path (folder or .zip). Export file systems pass through unchanged. */
+export function openExport(x) {
+  if (x instanceof ZipFS || x instanceof DirFS) return x;
+  const abs = path.resolve(String(x));
+  if (fs.statSync(abs).isDirectory()) return new DirFS(abs);
+  return ZipFS.open(abs);
+}

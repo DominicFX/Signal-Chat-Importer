@@ -177,6 +177,33 @@ test('shared contacts (.vcf) become Signal contact messages and are deduplicated
   fs.rmSync(dir, { recursive: true });
 });
 
+test('a .vcf with several cards becomes one contact message per card (Signal restores only one card per message)', async () => {
+  const { createAttachmentFactory } = await import('../src/media.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vcf2-'));
+  const card = (given, tel) => `BEGIN:VCARD\r\nVERSION:3.0\r\nN:X;${given};;;\r\nFN:${given} X\r\nTEL:${tel}\r\nEND:VCARD\r\n`;
+  fs.writeFileSync(path.join(dir, '00000001-Two.vcf'), card('Eins', '+49 155 5000 0004') + card('Drei', '+49 155 5000 0005'));
+  // a normal message in the same second is bumped to +1 ms by the parser: the second card must not land on it
+  const wa = parseChat('[01.01.26, 10:00:05] Me: <Anhang: 00000001-Two.vcf>\n[01.01.26, 10:00:05] Me: next');
+  const b = fakeBackup();
+  const target = { chatId: 2n, selfId: 1n, contactId: 3n };
+  const r = buildFrames(b.frames, target, wa.messages, createAttachmentFactory(dir).body);
+  assert.equal(r.stats.contact, 2); assert.equal(r.frames.length, 3);
+  const items = r.frames.map((f) => parse(parse(f)[0].v));
+  const times = items.map((i) => get(i, 3));
+  assert.equal(new Set(times).size, 3, 'every message has its own time');
+  const names = items.filter((i) => get(i, 12)).map((i) => get(parse(get(parse(get(parse(get(i, 12)), 1)), 1)), 1).toString());
+  assert.deepEqual(names, ['Eins', 'Drei']);
+  for (const i of items.filter((x) => get(x, 12))) assert.equal(parse(get(i, 12)).filter((x) => x.f === 1).length, 1, 'one card per message');
+  const again = buildFrames([...b.frames, ...r.frames], target, wa.messages, createAttachmentFactory(dir).body);
+  assert.equal(again.frames.length, 0, 'importing it again adds nothing');
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('NUL characters are removed (Signal cuts a text at the first NUL)', () => {
+  const wa = parseChat('[01.01.26, 10:00:00] Anna: before\u0000 after');
+  assert.equal(wa.messages[0].text, 'before after');
+});
+
 test('formatting: markup becomes Signal style ranges; the same message is not imported twice (literal or styled)', async () => {
   const { formatWhatsApp, STYLE } = await import('../src/format.js');
   const f = formatWhatsApp('*Fett*\n_Kursiv_\n~Durchgestrichen~\n```Monospace```\nTest');

@@ -82,3 +82,23 @@ test('polls are recognized (question, options, votes); other text is not', () =>
   const poll = r.messages.find((m) => m.kind === 'poll');
   assert.equal(poll.poll.options.length, 3); assert.ok(poll.text.startsWith('ABSTIMMUNG'));
 });
+
+test('clock change: a repeated local hour keeps the messages in file order', async () => {
+  const { parseChat, zonedCandidates } = await import('../src/sources/whatsapp.js');
+  // Europe/Berlin, 25.10.2026: 02:00-03:00 happens twice (CEST, then CET).
+  assert.equal(zonedCandidates(2026, 10, 25, 2, 30, 0, 'Europe/Berlin').length, 2);
+  assert.equal(zonedCandidates(2026, 10, 25, 4, 0, 0, 'Europe/Berlin').length, 1);
+  // 29.03.2026: 02:00-03:00 does not exist.
+  assert.equal(zonedCandidates(2026, 3, 29, 2, 30, 0, 'Europe/Berlin').length, 1);
+  const t = [
+    '[25.10.26, 02:10:00] Anna: first pass',
+    '[25.10.26, 02:50:00] Me: first pass later',
+    '[25.10.26, 02:20:00] Anna: second pass',
+    '[25.10.26, 03:10:00] Me: after',
+  ].join('\n');
+  const msgs = parseChat(t, { timeZone: 'Europe/Berlin', me: 'Me' }).messages;
+  assert.deepEqual(msgs.map((m) => m.text), ['first pass', 'first pass later', 'second pass', 'after']);
+  assert.ok(msgs.every((m, i) => i === 0 || m.ts > msgs[i - 1].ts), 'strictly ascending');
+  // 02:50 (summer time) is followed 30 minutes later by 02:20 (winter time, second pass).
+  assert.equal(msgs[2].ts - msgs[1].ts, 30 * 60 * 1000);
+});

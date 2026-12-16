@@ -1,6 +1,6 @@
 {
   "name": "signal-chat-importer",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Move chats from other messengers (WhatsApp, more to come) into a local Signal backup",
   "type": "module",
   "private": true,
@@ -11,16 +11,15 @@
     "cli": "node src/cli.js"
   },
   "dependencies": {
-    "@signalapp/libsignal-client": "0.109.3",
-    "yauzl": "^3.4.0"
+    "@signalapp/libsignal-client": "0.109.3"
   },
   "license": "AGPL-3.0-only",
   "main": "electron/main.js",
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "45.7.0"
   },
   "optionalDependencies": {
-    "ffmpeg-static": "^5.3.0"
+    "ffmpeg-static": "5.3.0"
   },
   "keywords": [
     "signal",
@@ -30,5 +29,8 @@
     "migration",
     "backup",
     "import"
-  ]
+  ],
+  "engines": {
+    "node": ">=22.2"
+  }
 }

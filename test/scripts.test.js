@@ -15,7 +15,7 @@ import { formatWhatsApp } from '../src/format.js';
 import { nameTokens, findPhones, suggestTarget } from '../src/matching.js';
 import { phoneDigits } from '../src/importer.js';
 import { asciiDigits, safeFileName } from '../src/text.js';
-import { resolveExportFile } from '../src/media.js';
+import { openExport } from '../src/zipfs.js';
 import { decodeZipName } from '../src/zip.js';
 
 // All invented sample texts. (Signal's own validator needs a complete account, so it is run on real backups, see the README.)
@@ -144,11 +144,12 @@ test('attachment file names: other Unicode normalization and path tricks', () =>
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sci-names-'));
   const decomposed = 'Фото-é.jpg', composed = 'Фото-é.jpg';
   fs.writeFileSync(path.join(dir, decomposed), 'x'); fs.writeFileSync(path.join(dir, '文件-ملف-फाइल.txt'), 'x');
-  assert.equal(path.basename(resolveExportFile(dir, composed)), decomposed);
-  assert.equal(path.basename(resolveExportFile(dir, '文件-ملف-फाइल.txt')), '文件-ملف-फाइल.txt');
-  assert.equal(resolveExportFile(dir, 'missing.jpg'), null);
-  assert.equal(resolveExportFile(dir, '../../etc/passwd'), null);
-  assert.equal(resolveExportFile(dir, path.join('..', path.basename(dir), decomposed)), path.join(dir, decomposed)); // stays inside after resolving
+  const fsx = openExport(dir);
+  assert.equal(fsx.resolve(composed), decomposed);
+  assert.equal(fsx.resolve('文件-ملف-फाइल.txt'), '文件-ملف-फाइल.txt');
+  assert.equal(fsx.resolve('missing.jpg'), null);
+  assert.equal(fsx.resolve('../../etc/passwd'), null);
+  assert.equal(fsx.resolve(path.join('..', path.basename(dir), decomposed)), decomposed); // stays inside after resolving
 });
 
 test('uploaded ZIP names keep their letters in every script, unsafe characters go', () => {

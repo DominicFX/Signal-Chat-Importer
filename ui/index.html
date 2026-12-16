@@ -28,6 +28,10 @@
   .popover li button:hover, .popover li button:focus-visible { background:color-mix(in srgb, var(--accent) 12%, transparent); outline:none; }
   .popover li button[aria-selected=true] { font-weight:600; background:color-mix(in srgb, var(--accent) 18%, transparent); }
   .popover .off { margin-inline-start:auto; color:var(--mute); font-size:12px; white-space:nowrap; direction:ltr; }
+  [hidden] { display:none !important; }
+  .popover.wide { min-width:300px; max-width:min(380px, 92vw); padding:12px; }
+  .popover .field { display:block; margin-top:12px; } .popover .check { display:flex; gap:8px; align-items:flex-start; font-weight:400; margin-top:8px; }
+  .popover .check input { margin-top:3px; flex:none; } .popover select { width:100%; }
   .popover .tzname { direction:ltr; unicode-bidi:isolate; }
   .popover .link { display:block; width:100%; text-align:start; padding:6px 8px; margin-top:4px; }
   .popover .small { margin:8px 4px 2px; }
@@ -79,6 +83,24 @@
     </div>
     <div class="tools">
       <div class="pop">
+        <button class="tool" id="privBtn" type="button" aria-haspopup="dialog" aria-expanded="false">
+          <svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4.1c0 3.1 2.2 5.6 5.5 6.8 3.3-1.2 5.5-3.7 5.5-6.8V3.6z"/><path d="M5.6 8.1 7.2 9.7 10.5 6.3"/></svg><span class="caret">▾</span>
+        </button>
+        <div class="popover wide" id="privPop" role="dialog" hidden>
+          <strong id="privTitle"></strong>
+          <p class="small" id="privInfo" style="margin:6px 0 0"></p>
+          <button type="button" class="link" id="privLock" style="margin-top:8px"></button>
+          <label class="field" for="privIdle" id="privIdleL"></label><select id="privIdle"></select>
+          <span class="field" id="privScrL" style="font-weight:600"></span>
+          <label class="check"><input type="radio" name="privScr" value="memory" id="privScrMem"><span id="privScrMemT"></span></label>
+          <label class="check"><input type="radio" name="privScr" value="encrypted" id="privScrEnc"><span id="privScrEncT"></span></label>
+          <div class="row" id="privFolderRow" style="margin-top:6px"><input type="text" id="privFolder" dir="ltr" spellcheck="false" autocomplete="off"><button type="button" id="privBrowse" hidden></button></div>
+          <label class="check field"><input type="checkbox" id="privVoice"><span id="privVoiceT"></span></label>
+          <p class="small" id="privVoiceNote" style="margin:4px 0 0"></p>
+          <div id="privMsg"></div>
+        </div>
+      </div>
+      <div class="pop">
         <button class="tool" id="tzBtn" type="button" aria-haspopup="dialog" aria-expanded="false">
           <svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.2V8l2.6 1.6"/></svg>
           <span id="tzLabel" dir="ltr"></span><span class="caret">▾</span>
@@ -99,6 +121,7 @@
       </div>
     </div>
   </header>
+  <div id="notice"></div>
 
   <section class="card" id="c1">
     <h2><span class="num">1</span> <span data-i18n="step1.title"></span></h2>
@@ -141,10 +164,10 @@
 <script>/*__FLAGS__*/</script>
 <script>/*__I18N__*/</script>
 <script>
-const TOKEN = '__TOKEN__', PICKER = '__PICKER__' === 'true';
+const PICKER = '__PICKER__' === 'true';
 const $ = (id) => document.getElementById(id);
 const { LANGS, T } = globalThis.I18N;
-const S = { backup: null, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null };
+const S = { backup: null, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
 const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 // ---------- language ----------
@@ -155,8 +178,8 @@ const detectLang = () => { for (const l of navigator.languages ?? [navigator.lan
 const errText = (e) => (e.code && (T[S.lang]['err.' + e.code] || T.en['err.' + e.code]) ? t('err.' + e.code, e.params ?? {}) : (e.message ?? e.error ?? String(e)));
 
 async function api(path, body) {
-  const r = await fetch(path, { method: 'POST', headers: { 'x-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-  const j = await r.json();
+  const r = await fetch(path, { method: 'POST', headers: { 'x-requested-with': 'sci', 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const j = await r.json().catch(() => ({ error: r.statusText }));
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { code: j.code, params: j.params });
   return j;
 }
@@ -199,6 +222,7 @@ function applyStatic() {
   $('tzComputer').textContent = t('tz.computer', { zone: SYSTEM_TZ });
   $('tzLabel').textContent = S.tz;
   boxes.forEach((_, el) => paintBox(el));
+  paintPriv(); paintNotice();
   render(); updatePreview();
 }
 function setLang(code, save = true) {
@@ -207,7 +231,7 @@ function setLang(code, save = true) {
 }
 
 // ---------- pop-overs: language and time zone ----------
-const pops = [['tzBtn', 'tzPop'], ['langBtn', 'langPop']];
+const pops = [['privBtn', 'privPop'], ['tzBtn', 'tzPop'], ['langBtn', 'langPop']];
 function closePops(except) { for (const [b, p] of pops) if (p !== except) { $(p).hidden = true; $(b).setAttribute('aria-expanded', 'false'); } }
 function togglePop(btn, pop, onOpen) {
   const open = $(pop).hidden; closePops(open ? pop : null);
@@ -264,6 +288,54 @@ async function chooseTz(zone) {
   render(); schedulePlan();
 }
 
+// ---------- privacy: key and data are kept in memory only, and wiped on request or after a while ----------
+const IDLE_CHOICES = [5, 15, 30, 60, 0];
+let PRIV = { idleMinutes: 15, scratchMode: 'memory', scratchDir: null, convertVoice: true, voiceTemp: 'system' };
+async function loadPriv() { try { PRIV = await api('/api/privacy'); } catch { /* keep the defaults */ } paintPriv(); }
+function paintPriv() {
+  $('privTitle').textContent = t('priv.title'); $('privBtn').title = t('priv.title');
+  $('privInfo').textContent = t('priv.info'); $('privLock').textContent = t('priv.lock'); $('privIdleL').textContent = t('priv.idle');
+  const choices = IDLE_CHOICES.includes(PRIV.idleMinutes) ? IDLE_CHOICES : [...IDLE_CHOICES, PRIV.idleMinutes];
+  $('privIdle').replaceChildren(...choices.map((m) => h('option', { value: String(m), selected: m === PRIV.idleMinutes }, m ? t('priv.minutes', { n: m }) : t('priv.never'))));
+  $('privScrL').textContent = t('priv.scratch'); $('privScrMemT').textContent = t('priv.scratchMem'); $('privScrEncT').textContent = t('priv.scratchEnc');
+  $('privScrMem').checked = PRIV.scratchMode === 'memory'; $('privScrEnc').checked = PRIV.scratchMode === 'encrypted';
+  $('privFolderRow').hidden = PRIV.scratchMode !== 'encrypted'; $('privFolder').value = PRIV.scratchDir ?? ''; $('privFolder').placeholder = t('priv.folder');
+  $('privBrowse').textContent = t('browse'); $('privBrowse').hidden = !PICKER;
+  $('privVoiceT').textContent = t('priv.voice'); $('privVoice').checked = !!PRIV.convertVoice;
+  $('privVoiceNote').textContent = !PRIV.convertVoice ? t('priv.voiceOff') : PRIV.voiceTemp === 'ram' ? t('priv.voiceRam') : t('priv.voiceDisk', { where: PRIV.voiceTemp === 'chosen' ? PRIV.scratchDir : t('priv.sysTemp') });
+}
+async function setPriv(patch) {
+  try { PRIV = { ...PRIV, ...(await api('/api/privacy/set', patch)) }; PRIV = { ...PRIV, ...(await api('/api/privacy')) }; box($('privMsg')); }
+  catch (e) { box($('privMsg'), () => note('bad', errText(e))); }
+  paintPriv();
+}
+$('privIdle').onchange = (e) => setPriv({ idleMinutes: Number(e.target.value) });
+$('privScrMem').onchange = () => setPriv({ scratchMode: 'memory' });
+$('privScrEnc').onchange = () => { PRIV.scratchMode = 'encrypted'; paintPriv(); if ($('privFolder').value.trim()) setPriv({ scratchMode: 'encrypted', scratchDir: $('privFolder').value.trim() }); else $('privFolder').focus(); };
+$('privFolder').onchange = () => setPriv({ scratchMode: 'encrypted', scratchDir: $('privFolder').value.trim() });
+$('privBrowse').onclick = async () => { try { const r = await api('/api/pick', { kind: 'out' }); if (r.path) { $('privFolder').value = r.path; setPriv({ scratchMode: 'encrypted', scratchDir: r.path }); } } catch (e) { box($('privMsg'), () => note('bad', errText(e))); } };
+$('privVoice').onchange = (e) => setPriv({ convertVoice: e.target.checked });
+// Keeps the "forget after inactivity" timer honest: real use of the page counts as activity, polling the status does not.
+let lastPing = 0;
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { const n = Date.now(); if (S.backup && n - lastPing > 30_000) { lastPing = n; api('/api/ping').catch(() => {}); } }, true);
+$('privBtn').onclick = () => togglePop('privBtn', 'privPop', () => { loadPriv(); });
+$('privLock').onclick = async () => { try { await api('/api/lock'); } catch { /* already locked */ } closePops(); onLocked('manual'); };
+/** The program forgot the key and the opened chats: show step 1 again. */
+function onLocked(why) {
+  clearTimeout(S.planTimer); S.planNo++; // a preview that is still planned or running must not use the wiped backup
+  S.backup = null; S.items = []; S.result = null; S.lockedWhy = why;
+  $('bkey').value = ''; $('bkey').type = 'password'; $('c1').classList.remove('done'); $('c2').classList.add('off');
+  box($('bMsg')); box($('eMsg')); box($('gMsg')); box($('gStatus'));
+  paintNotice(); render(); updatePreview();
+}
+function paintNotice() {
+  $('notice').replaceChildren(S.lockedWhy ? note('warn', S.lockedWhy === 'idle' ? t('priv.lockedIdle', { n: PRIV.idleMinutes }) : t('priv.lockedManual')) : '');
+}
+async function pollStatus() {
+  if (!S.backup || S.busy) return;
+  try { const st = await api('/api/status'); PRIV.idleMinutes = st.idleMinutes; if (!st.open) onLocked(st.locked ?? 'idle'); } catch { /* server gone or busy */ }
+}
+
 // ---------- drag & drop (works with the desktop app and, with limits, in a browser) ----------
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
@@ -293,7 +365,7 @@ dropZone($('dropExp'), async (files, entries) => {
     if (entries[i]?.isDirectory) { box($('eMsg'), () => note('warn', t('step2.browserFolder'))); continue; }
     if (!/\.zip$/i.test(f.name)) { box($('eMsg'), () => note('warn', t('step2.needZip', { name: f.name }))); continue; }
     box($('eMsg'), () => note('ok', t('step2.readingFile', { name: f.name })));
-    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-token': TOKEN }, body: f });
+    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-requested-with': 'sci' }, body: f });
     const j = await r.json(); if (!r.ok) { box($('eMsg'), () => note('bad', j.error)); continue; }
     paths.push(j.path);
   }
@@ -310,7 +382,7 @@ $('bOpen').onclick = async () => {
   box($('bMsg')); box($('bStatus'), () => spin(t('step1.reading'))); $('bOpen').disabled = true;
   try {
     const r = await api('/api/backup', { path: $('bpath').value.trim(), key: $('bkey').value });
-    S.backup = r; $('c1').classList.add('done'); $('c2').classList.remove('off');
+    S.backup = r; S.lockedWhy = null; paintNotice(); $('bkey').value = ''; $('bkey').type = 'password'; $('c1').classList.add('done'); $('c2').classList.remove('off');
     const groups = r.chats.filter((c) => c.type === 'group').length, n = r.chats.length - groups;
     box($('bMsg'), () => note('ok', t('step1.opened', { snapshot: r.snapshot, chats: n, groups })));
     for (const v of r.exports) { const it = S.items.find((i) => i.id === v.id); if (it) { it.suggestion = v.suggestion; applyDefault(it); } }
@@ -484,6 +556,8 @@ $('go').onclick = async () => {
   S.tz = prefs.tz && ZONES.includes(prefs.tz) ? prefs.tz : SYSTEM_TZ;  // a saved zone this browser does not know falls back to the computer's
   S.lang = T[prefs.lang] ? prefs.lang : detectLang();
   buildLangList(); applyStatic();
+  await loadPriv();
+  setInterval(pollStatus, 10_000);
 })();
 </script>
 </body>

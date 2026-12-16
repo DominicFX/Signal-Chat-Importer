@@ -24,6 +24,8 @@ const TEXT = {
   noMembers: () => 'This Signal group has no members that are contacts in the backup.',
   needPhone: () => 'A new chat needs a phone number in international format, e.g. +49 170 1234567.',
   needName: () => 'A new chat needs a name.',
+  needScratchFolder: () => 'Please choose a folder for the encrypted temporary files.',
+  uploadTooLarge: () => 'This file is too large to be handled through the browser - use the desktop app or the command line.',
   badTimeZone: ({ zone }) => `Unknown time zone "${zone}" - use a name like Europe/Berlin or America/New_York.`,
 };
 

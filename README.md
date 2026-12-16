@@ -6,9 +6,13 @@ backup folder that you can restore in Signal (8.30 or newer). Everything runs on
 and your original backup is never modified.
 
 > **Status: early and experimental.** The result passes Signal's own validation routine (libsignal) and an
-> independent cross-check of every attachment, but it has **not yet been confirmed by restoring it in the Signal app**.
-> Always test with a spare device or test account first: restoring a backup normally replaces the whole Signal state
-> on that device. Signal's backup format is not officially documented and may change with any update.
+> independent cross-check of every attachment. A test backup with several imported chats (6,500+ messages, text in
+> Latin, Cyrillic, Chinese and Arabic script, media, stickers, voice messages, calls, polls, a group, edited and deleted
+> messages) was **restored in the Signal app on a test device and exported again by Signal: 6,531 of 6,536 messages came
+> back field for field identical**, none were missing (the five differences are described below and were fixed or
+> documented afterwards). It is still a young tool: always test with a spare device or test account first, because
+> restoring a backup normally replaces the whole Signal state on that device. Signal's backup format is not officially
+> documented and may change with any update.
 >
 > Unofficial. Not affiliated with, endorsed by, or sponsored by Signal, Meta (WhatsApp) or Telegram.
 
@@ -60,12 +64,23 @@ Importing the same export twice, or overlapping exports, therefore does not crea
 Drag & drop of folders works in the desktop window (Electron). In a normal browser (`npm run ui`) the browser hides the
 location of dropped folders, so paste the backup folder path instead; dropped **ZIP** exports work in both.
 
-Command line (the key goes in an environment variable so it does not end up in your shell history):
+Command line. The recovery key is never taken as an argument (it would end up in your shell history and the process
+list): the program asks for it with a hidden prompt, or reads it from `--key-file=<file>` or the `SIGNAL_KEY` variable.
 
 ```bash
-SIGNAL_KEY="..." node src/cli.js list   --backup=/path/to/SignalBackups
-SIGNAL_KEY="..." node src/cli.js import --backup=/path/to/SignalBackups --export=export.zip --chat=2 --out=/path/to/result
+node src/cli.js list   --backup=/path/to/SignalBackups
+node src/cli.js import --backup=/path/to/SignalBackups --export=export.zip --chat=2 --out=/path/to/result
+#   --no-voice            do not convert voice messages (no temporary plain file is written)
+#   --work-dir=<folder>   where the voice conversion working file goes (for example an encrypted drive)
 ```
+
+## Privacy and security
+
+Your chats and the recovery key never leave your computer and are not stored by the program: ZIP exports are read in
+place (nothing is unpacked to disk), the key only lives in memory, the output is created with owner-only permissions,
+and the privacy panel (shield button) can lock the program, set an idle timeout, switch voice conversion off or move
+the temporary files to an encrypted spool on a folder you choose. This cannot protect you from a computer that is
+already compromised. Read [SECURITY.md](SECURITY.md) for exactly what is and is not covered.
 
 ### Recovery key quirk
 
@@ -75,8 +90,8 @@ Signal's app displays some characters of the 64-character recovery key ambiguous
 ## What is transferred
 
 Verified = the generated backup was restored in the Signal app and Signal's own re-export of it contained the message
-again with the same type. "Validated" = accepted by libsignal's validator and structurally identical to a message
-Signal itself created, but not restored in the app yet.
+again with the same type and content. "Validated" = accepted by libsignal's validator and structurally identical to a
+message Signal itself created, but not restored in the app yet.
 
 | In the export | In Signal | State |
 |---|---|---|
@@ -86,11 +101,11 @@ Signal itself created, but not restored in the app yet.
 | Voice messages (Ogg/Opus) | converted to AAC/`.m4a` with ffmpeg and flagged as voice message | verified |
 | Calls | entries in the call history: type (voice/video), direction and outcome. **No duration** - neither WhatsApp exports nor Signal's backup format contain one | verified |
 | "This message was deleted" | deleted-message placeholder | verified |
-| Text formatting `*bold*` `_italic_` `~strike~` `` `code` `` ```` ```mono``` ```` | Signal text styles (bold, italic, strikethrough, monospace) instead of the typed characters; read from a Signal message that contains every style | validated |
-| Edited messages | the text; WhatsApp's note "<This message was edited.>" is removed (Signal would need the earlier versions to show "edited") | validated |
-| Group chats | messages of the group, each from the matching Signal group member | validated |
-| Shared contacts (`.vcf`) | Signal contact card: name, phone numbers, e-mail addresses, organization | validated |
-| Polls | native Signal poll if it has 2-10 options and **no votes**; otherwise the poll stays readable text (Signal polls hold at most 10 options and need to know *who* voted, which the export does not say) | validated |
+| Text formatting `*bold*` `_italic_` `~strike~` `` `code` `` ```` ```mono``` ```` | Signal text styles (bold, italic, strikethrough, monospace) instead of the typed characters; read from a Signal message that contains every style | verified |
+| Edited messages | the text; WhatsApp's note "<This message was edited.>" is removed (Signal would need the earlier versions to show "edited") | verified (as a normal text message) |
+| Group chats | messages of the group, each from the matching Signal group member | verified |
+| Shared contacts (`.vcf`) | Signal contact card: name, phone numbers, e-mail addresses, organization. A file with several cards becomes one message per card (Signal restores only one card per message and merged them into one) | verified |
+| Polls | native Signal poll if it has 2-10 options and **no votes**; otherwise the poll stays readable text (Signal polls hold at most 10 options and need to know *who* voted, which the export does not say) | verified |
 | Locations | text with the place name, address and map link (Signal has no location message) | as text |
 
 Not in the export, therefore **not transferable**: replies/quotes (the export contains only the reply text), the
@@ -103,8 +118,12 @@ Calls: an unanswered call is stored as *missed* in both directions - that is how
 (ended) is treated as a connected call; this is an assumption, the export does not say more.
 
 **New chats:** a chat created this way is a contact with only a name and a phone number (no Signal account data).
-The backup passes libsignal's validation, but how the Signal app displays such a contact after restoring is
-**unverified**.
+After restoring, Signal kept these chats with their names and phone numbers (seen in its re-export); how exactly the
+app displays such a contact is **not verified visually**.
+
+Two things Signal changed when it restored the test backup: it cuts a text at the first NUL character (an invented test
+string; WhatsApp does not produce NUL, and the importer now removes it so the rest of the text is kept), and it keeps
+only one contact card per message (see the table).
 
 ## Languages, scripts and time zone
 
@@ -134,7 +153,8 @@ The backup passes libsignal's validation, but how the Signal app displays such a
 - Whether WhatsApp formats `*bold*` when it is written directly next to Chinese or Japanese characters (no spaces) is not
   known to me; the same rule as for other scripts is used (no formatting inside a word), so such text stays as typed.
 - Voice messages need ffmpeg (installed via `ffmpeg-static`, otherwise `ffmpeg` must be on your `PATH`).
-  Without it they stay Ogg/Opus, which iOS probably cannot play.
+  Without it they stay Ogg/Opus, which iOS probably cannot play. Converting needs one short-lived plain working file
+  (RAM disk or the folder you choose); switch conversion off to avoid it.
 - Call outcomes are derived from the status text of the export; only the German texts seen so far are known
   ("Keine Antwort", "Beendet", "Auf einem anderen Gerät entgegengenommen"). Others are reported as warnings.
 - Style positions count UTF-16 code units (like Signal's own apps do, as far as I know); the Signal sample had only plain
@@ -142,20 +162,24 @@ The backup passes libsignal's validation, but how the Signal app displays such a
 - Group events other than the three seen so far ("You created the group", "changed the group icon", "changed the description")
   may be imported as text lines - the export format for them is guessed.
 - Name suggestions are only hints: first names or similar names can belong to different people. Check before importing.
-- The Electron desktop window could not be tested in the development environment (the UI itself was tested in a
-  browser, including drag & drop of ZIP exports). Please report problems.
-- Built against libsignal 0.109.3 and Signal 8.30.
+- The Electron desktop window, including its hardening (sandbox, blocked navigation and permissions), could not be
+  tested in the development environment (the UI itself was tested in a browser, including drag & drop of ZIP
+  exports). Please report problems.
+- The security measures are tested on Linux only (automated tests plus an end-to-end check that no plaintext of a
+  test chat is left in the temp folders). Windows and macOS are unverified.
+- Built against libsignal 0.109.3 and Signal 8.30. See [CHANGELOG.md](CHANGELOG.md) for what changed between versions.
 
 ## How it works
 
 - `src/sources/` - one parser per messenger, all producing the same normalized message list
 - `src/backup.js` - key derivation, decryption/encryption of `main`, validation with libsignal
+- `src/zipfs.js` - reads ZIP exports in place with limits; `src/scratch.js` - encrypted temporary storage
 - `src/importer.js`, `src/media.js` - builds Signal messages, encrypted attachments, new chats and the duplicate check
 - `src/matching.js` - suggests the target chat / group / group member (phone number, name)
 - `src/format.js` - WhatsApp markup -> Signal text styles; `src/vcard.js`, `src/bodies.js` - contact cards and polls
 - `src/pipeline.js` - imports several chats into one new snapshot; `src/exports.js` describes an export for the UI
 - `src/verify.js` - decrypts every written attachment again and compares hashes
-- `src/server.js` + `ui/`, `electron/` - local UI (bound to `127.0.0.1`, random token)
+- `src/server.js` + `ui/`, `electron/` - local UI (bound to `127.0.0.1`, one-time start link, session cookie, CSP)
 
 Run the tests with `npm test`. Never commit real chats, backups or keys (see `.gitignore`).
 

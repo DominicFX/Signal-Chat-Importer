@@ -9,8 +9,8 @@ A source turns an export of another messenger into a list of normalized messages
    export const mysource = {
      id: 'mysource',                 // used for --source=
      label: 'My messenger (JSON export)',
-     marker: 'result.json',          // file that identifies an extracted export folder
-     load(dir, { timeZone, me }) {   // dir = extracted export folder
+     marker: 'result.json',          // file that identifies the export
+     load(dir, { timeZone, me }) {   // dir = the export (ZIP or folder): dir.readText(name), dir.read(name), dir.has(name)
        return { messages, senders, me, warnings };
      },
    };

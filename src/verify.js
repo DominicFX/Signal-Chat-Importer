@@ -7,8 +7,9 @@ import { deriveKeys, readFrames } from './backup.js';
 import { parse, get } from './protobuf.js';
 import { decryptBlob } from './media.js';
 
-export function verifySnapshot(snapshotDir, shownKey) {
-  const k = deriveKeys(snapshotDir, shownKey);
+/** @param {string|object} shownKeyOrKeys the recovery key as shown in Signal, or the keys already derived from it */
+export function verifySnapshot(snapshotDir, shownKeyOrKeys) {
+  const k = typeof shownKeyOrKeys === 'string' ? deriveKeys(snapshotDir, shownKeyOrKeys) : shownKeyOrKeys;
   const frames = readFrames(snapshotDir, k.mbk);
   const filesDir = path.join(path.dirname(snapshotDir), 'files');
   const idx = fs.readFileSync(path.join(snapshotDir, 'files'));

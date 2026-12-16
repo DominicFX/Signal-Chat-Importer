@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { openExport } from './zipfs.js';
 import { createRequire } from 'node:module';
 import { enc, cat } from './protobuf.js';
 import { contactBody, isVcardFile } from './bodies.js';
@@ -96,7 +97,8 @@ export function findFfmpeg() {
   const candidates = [process.env.FFMPEG_PATH];
   try { candidates.push(createRequire(import.meta.url)('ffmpeg-static')); } catch { /* optional */ }
   candidates.push('ffmpeg');
-  ffmpegCache = candidates.filter(Boolean).find((c) => spawnSync(c, ['-version'], { stdio: 'ignore' }).status === 0) ?? null;
+  const env = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }; // no recovery key in the child's environment
+  ffmpegCache = candidates.filter(Boolean).find((c) => spawnSync(c, ['-version'], { stdio: 'ignore', env }).status === 0) ?? null;
   return ffmpegCache;
 }
 
@@ -104,65 +106,78 @@ export function findFfmpeg() {
  * Voice notes from other apps are usually Ogg/Opus. Signal uses AAC in .m4a (that is how it stores its own
  * voice notes); Ogg/Opus cannot be played on iOS. Returns null if it fails.
  */
-export function transcodeToM4a(plain) {
+export function transcodeToM4a(plain, { scratchDir = null } = {}) {
   const ff = findFfmpeg();
   if (!ff) return null;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2s-audio-'));
+  // ffmpeg needs real files. This is the one place where a chat attachment touches the disk, so: a RAM-backed folder
+  // if there is one (or the folder the user chose), owner-only access, overwritten before it is removed, and
+  // ffmpeg gets neither the recovery key nor any other environment variable.
+  const dir = fs.mkdtempSync(path.join(workDir(scratchDir), 'sci-audio-'));
+  const files = [path.join(dir, 'in'), path.join(dir, 'out.m4a')];
   try {
-    fs.writeFileSync(path.join(dir, 'in'), plain);
-    const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-i', path.join(dir, 'in'), '-vn', '-c:a', 'aac', '-b:a', '48k', '-ac', '1', '-f', 'ipod', path.join(dir, 'out.m4a')]);
-    return r.status === 0 ? fs.readFileSync(path.join(dir, 'out.m4a')) : null;
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    fs.writeFileSync(files[0], plain, { mode: 0o600 });
+    const env = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) };
+    const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-i', files[0], '-vn', '-c:a', 'aac', '-b:a', '48k', '-ac', '1', '-f', 'ipod', files[1]], { env, stdio: ['ignore', 'ignore', 'ignore'] });
+    return r.status === 0 ? fs.readFileSync(files[1]) : null;
+  } finally { for (const f of files) shred(f); fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * Folder for short-lived plain working files: the one the user chose, else a RAM-backed folder where the system has one
+ * (Linux /dev/shm), else the system temp folder (the caller should then tell the user, see `workDirKind`).
+ */
+export function workDir(chosen = null) {
+  if (chosen) { fs.mkdirSync(chosen, { recursive: true, mode: 0o700 }); return chosen; }
+  try { fs.accessSync('/dev/shm', fs.constants.W_OK); return '/dev/shm'; } catch { /* no RAM disk */ }
+  return os.tmpdir();
+}
+export const workDirKind = (chosen = null) => (chosen ? 'chosen' : workDir() === '/dev/shm' ? 'ram' : 'system');
+
+/** Best effort: overwrite a file with zeros before it is deleted. (On SSDs and journaling file systems this does not guarantee anything.) */
+function shred(file) {
+  try {
+    const size = fs.statSync(file).size;
+    const fd = fs.openSync(file, 'r+');
+    try { const zero = Buffer.alloc(Math.min(size, 1 << 20)); for (let off = 0; off < size; off += zero.length) fs.writeSync(fd, zero, 0, Math.min(zero.length, size - off), off); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  } catch { /* already gone */ }
 }
 
 /**
  * Turns exported attachments into backup message bodies and collects the blobs.
- * @param {string} exportDir extracted chat export (folder with the chat file and its attachments)
+ * @param {object|string} exportDir the chat export (ZIP or folder, see zipfs.js); attachments are read from it in place
+ * @param {{stickers?: string, convertVoice?: boolean, scratchDir?: string|null}} opts
  */
-/**
- * The file of an attachment inside the export folder, or null. The chat text and the ZIP may write the same name with
- * different Unicode normalization (one letter "é" vs "e" + accent, common with names in Cyrillic, Arabic, Hindi ...),
- * so a name that is not found as written is compared in normalized form. Names outside the folder are refused.
- */
-export function resolveExportFile(dir, name) {
-  const root = path.resolve(dir);
-  const direct = path.resolve(root, name);
-  if (direct !== root && !direct.startsWith(root + path.sep)) return null;
-  if (fs.existsSync(direct)) return direct;
-  const parent = path.dirname(direct);
-  if (!fs.existsSync(parent)) return null;
-  const want = path.basename(direct).normalize('NFC');
-  const hit = fs.readdirSync(parent).find((f) => f.normalize('NFC') === want);
-  return hit ? path.join(parent, hit) : null;
-}
-
 /** Contact cards of a .vcf file, or null if it is not one / cannot be read. */
-function readCards(file, name) {
-  if (!file || !isVcardFile(name)) return null;
-  const cards = parseVcard(fs.readFileSync(file, 'utf8'));
+function readCards(fsx, name) {
+  const real = fsx.resolve(name);
+  if (!real || !isVcardFile(name)) return null;
+  const cards = parseVcard(fsx.readText(real));
   return cards.length ? cards : null;
 }
 
-export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true } = {}) {
+export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null } = {}) {
+  const fsx = openExport(exportDir);
   const blobs = []; // { name, blob }
   const warnings = [];
   // Stickers from other apps belong to no Signal sticker pack; they get their own pseudo pack.
   const pack = { id: crypto.randomBytes(16), key: crypto.randomBytes(32) };
   let stickerNo = 0, warnedVoice = false;
-  const body = (m) => {
-    const file = resolveExportFile(exportDir, m.file);
+  // card = which card of a multi-card .vcf to build: Signal restores only one card per message, so each card
+  // becomes a message of its own (see buildFrames).
+  const body = (m, card = 0) => {
+    const file = fsx.resolve(m.file);
     if (!file) { warnings.push(`Attachment missing from export: ${m.file}`); return null; }
-    let plain = fs.readFileSync(file);
+    let plain = fsx.read(file);
     if (isVcardFile(m.file)) { // a shared contact becomes a Signal contact card
-      const cards = readCards(file, m.file);
-      if (cards) return contactBody(cards);
+      const cards = readCards(fsx, m.file);
+      if (cards) return contactBody([cards[card]]);
       warnings.push(`Contact file could not be read, imported as a normal file: ${m.file}`);
     }
     let fileName = m.file;
     let info = sniff(fileName, plain);
     const voice = /-AUDIO-/.test(m.file) && info.type.startsWith('audio/');
     if (voice && convertVoice && info.type === 'audio/ogg') {
-      const m4a = transcodeToM4a(plain);
+      const m4a = transcodeToM4a(plain, { scratchDir });
       if (m4a) { plain = m4a; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
       else if (!warnedVoice) { warnedVoice = true; warnings.push('Voice messages could not be converted to AAC (ffmpeg missing) - they stay Ogg/Opus and may not play on iOS.'); }
     }
@@ -194,20 +209,22 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
     return enc.msg(11, [m.text ? textBody(m.text) : null, enc.msg(3, [attachment])]);
   };
   // Lets the importer know in advance (for the duplicate check) whether a file will become a contact card.
-  body.kindOf = (m) => readCards(resolveExportFile(exportDir, m.file), m.file) ? 'contact' : null;
+  body.kindOf = (m) => readCards(fsx, m.file) ? 'contact' : null;
+  body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;
   return { body, blobs, warnings };
 }
 
 /** Stand-in for a preview run: reports whether an attachment would be imported, but encrypts and writes nothing. */
 export function createDryRunFactory(exportDir) {
+  const fsx = openExport(exportDir);
   // A valid (empty) media message, so later jobs of the same preview can still read the frames they follow.
   const placeholder = enc.msg(11, [enc.msg(3, [enc.msg(1, [])])]);
   const contact = contactBody([{ given: 'x', family: '', phones: [], emails: [], organization: '' }]);
   const body = (m) => {
-    const file = resolveExportFile(exportDir, m.file);
-    if (!file) return null;
-    return readCards(file, m.file) ? contact : placeholder;
+    if (!fsx.has(m.file)) return null;
+    return readCards(fsx, m.file) ? contact : placeholder;
   };
-  body.kindOf = (m) => (readCards(resolveExportFile(exportDir, m.file), m.file) ? 'contact' : null);
+  body.kindOf = (m) => (readCards(fsx, m.file) ? 'contact' : null);
+  body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;
   return { body, blobs: [], warnings: [] };
 }

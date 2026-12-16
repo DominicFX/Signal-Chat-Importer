@@ -7,11 +7,10 @@
 // WhatsApp localizes the export, so all language-dependent strings live in LOCALES.
 // German is verified against real exports. English is a best-effort guess from memory and
 // UNTESTED - please send a (anonymized) sample if yours does not work.
-import fs from 'node:fs';
 import { UserError, checkTimeZone } from '../errors.js';
-import path from 'node:path';
+import { openExport } from '../zipfs.js';
 
-const INVISIBLE = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const INVISIBLE = /[\u0000\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const HEADER = /^\[(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4}), (\d{1,2}):(\d{2})(?::(\d{2}))?\] ([\s\S]*)$/;
 
 export const LOCALES = {
@@ -70,6 +69,21 @@ export function zonedToEpochMs(y, mo, d, h, mi, s, tz) {
   let t = guess - tzOffsetMs(guess, tz);
   t = guess - tzOffsetMs(t, tz); // second pass for daylight-saving boundaries
   return t;
+}
+
+/**
+ * Every instant at which the wall clock of `tz` showed this local time, oldest first.
+ * Two instants when the clock was turned back (the hour repeats), one normally, and a single shifted instant when
+ * the time does not exist (the clock was turned forward).
+ */
+export function zonedCandidates(y, mo, d, h, mi, s, tz) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi, s);
+  const found = new Set();
+  for (const probe of [guess - 36e5 * 26, guess + 36e5 * 26]) {
+    const c = guess - tzOffsetMs(probe, tz);
+    if (c + tzOffsetMs(c, tz) === guess) found.add(c);
+  }
+  return found.size ? [...found].sort((a, b) => a - b) : [zonedToEpochMs(y, mo, d, h, mi, s, tz)];
 }
 
 /**
@@ -138,10 +152,15 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
   if (!L.verified) warnings.push(`The "${localeId}" export language is untested - please check the result carefully.`);
 
   const messages = [];
+  let prevTs = -Infinity;
   for (const { m, lines: body } of raw) {
     let yy = Number(m[3]);
     if (m[3].length === 2) yy += 2000;
-    const ts = zonedToEpochMs(yy, Number(m[2]), Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0), timeZone);
+    // The export has no time zone. If the clock was turned back, the same local time
+    // exists twice: take the first one unless that would put the message before the previous one.
+    const cands = zonedCandidates(yy, Number(m[2]), Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0), timeZone);
+    const ts = cands.find((c) => c >= prevTs) ?? cands[cands.length - 1];
+    prevTs = ts;
     const joined = body.join('\n');
     // The sender ends at the first ": " or at a ":" at the end of the line (empty message).
     const first = joined.split('\n', 1)[0];
@@ -216,7 +235,8 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
   }
   if (!detectedMe) warnings.push('Could not tell which sender is "me" - please choose.');
 
-  // Unique, ascending send times (Signal identifies messages by author + time).
+  // Unique, ascending send times (Signal identifies messages by author + time). Sorting is stable, so messages with
+  // the same time keep their file order. (A repeated hour after a clock change was already resolved above.)
   messages.sort((a, b) => a.ts - b.ts);
   let last = 0;
   for (const msg of messages) {
@@ -231,6 +251,6 @@ export const whatsapp = {
   label: 'WhatsApp (iPhone export, ZIP or folder)',
   marker: '_chat.txt',
   load(dir, opts = {}) {
-    return parseChat(fs.readFileSync(path.join(dir, '_chat.txt'), 'utf8'), opts);
+    return parseChat(openExport(dir).readText('_chat.txt'), opts);
   },
 };

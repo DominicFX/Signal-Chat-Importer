@@ -124,6 +124,8 @@ export function buildFrames(frames, target, messages, attachmentBody = null) {
   const { chatId, selfId, contactId, group } = target;
   const seen = existingKeys(frames, chatId);
   const out = [];
+  // Times that real messages of this list use: extra contact cards must not land on one of them.
+  const taken = new Set(messages.map((x) => x.ts));
   const stats = { text: 0, attachment: 0, contact: 0, poll: 0, call: 0, deleted: 0, pollAsText: 0, skippedExisting: 0, skippedOther: 0 };
 
   for (const raw of messages) {
@@ -166,6 +168,17 @@ export function buildFrames(frames, target, messages, attachmentBody = null) {
 
     out.push(chatItem({ chatId, authorId, dateSent, direction, recipients: group ? group.members : [contactId], body }));
     stats[counted]++;
+    // A .vcf with several cards: Signal restores only ONE card per message (it merged two people into one card),
+    // so every further card becomes its own message a few milliseconds later, on a free time.
+    if (isContact) {
+      let t = m.ts;
+      for (let i = 1, n = attachmentBody.cardCount?.(m) ?? 1; i < n; i++) {
+        do { t++; } while (taken.has(t));
+        taken.add(t);
+        out.push(chatItem({ chatId, authorId, dateSent: BigInt(t), direction, recipients: group ? group.members : [contactId], body: attachmentBody(m, i) }));
+        stats.contact++;
+      }
+    }
   }
   return { frames: out, stats };
 }

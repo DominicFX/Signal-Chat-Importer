@@ -310,7 +310,7 @@ test('browser version: a big contact list is searchable, nameless contacts are h
   } finally { await browser.close(); srv.close(); }
 });
 
-test('debug page: /debug/ shows a report with the steps, an error with its stack and names removed; it survives a reload', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+test('debug page: /importer/debug/ shows a report with the steps, an error with its stack and names removed; it survives a reload', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
   const tmp = mkTmp('sci-web-debug-');
   const site = path.join(tmp, 'site');
   execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
@@ -331,8 +331,8 @@ test('debug page: /debug/ shows a report with the steps, an error with its stack
     await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
     assert.equal(await page.locator('#dbg').isHidden(), true);
 
-    await page.goto(`${srv.url}/debug/`); await page.waitForSelector('#langFlag svg');
-    assert.equal(await page.locator('#dbg').isVisible(), true, 'the report is always visible on /debug/');
+    await page.goto(`${srv.url}/importer/debug/`); await page.waitForSelector('#langFlag svg');
+    assert.equal(await page.locator('#dbg').isVisible(), true, 'the report is always visible on /importer/debug/');
     let report = await page.inputValue('#dbgText');
     assert.match(report, new RegExp(`Signal Chat Importer v${version.replace(/\./g, '\\.')} - debug report`));
     assert.match(report, /Browser: .*Chrom/); assert.match(report, /page loaded \(debug page\)/);
@@ -373,3 +373,165 @@ test('debug page: /debug/ shows a report with the steps, an error with its stack
   } finally { await browser.close(); srv.close(); }
 });
 
+test('browser version: new attachments go to the browser disk (OPFS), the result can be saved in parts, leftovers are swept', { skip: !playwright && 'Playwright is not installed', timeout: 240_000 }, async () => {
+  const tmp = mkTmp('sci-web-arena-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp);
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const photo = (n) => { const b = Buffer.alloc(3000 + n * 700, n); Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////', 'base64').copy(b); return b; }; // JPEG header, then filler
+  const lines = [], files = {};
+  for (let i = 1; i <= 4; i++) { lines.push(`[01.02.26, 10:0${i}:00] Zoe: \u200e<Anhang: 0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg>`); files[`WhatsApp Chat - Zoe/0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg`] = photo(i); }
+  files['WhatsApp Chat - Zoe/_chat.txt'] = Buffer.from(lines.join('\n') + '\n[01.02.26, 10:09:00] \u2800: Antwort\n');
+  fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Zoe.zip'), Buffer.from(zipSync(files)));
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US' })).newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    const arenas = () => page.evaluate(async () => { const d = await navigator.storage.getDirectory(); const out = []; for await (const [name, h] of d.entries()) if (name.startsWith('sci-arena-')) out.push({ name, size: (await h.getFile()).size }); return out; });
+    await page.goto(`${srv.url}/importer/debug/`); await page.waitForSelector('#langFlag svg');
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles(path.join(tmp, 'WhatsApp Chat - Zoe.zip'));
+    await page.waitForSelector('.chat', { timeout: 60_000 });
+    await page.locator('.chat input[type=radio][name^=m]').nth(1).check();
+    await page.locator('.grid2 input[dir=auto]').fill('Zoe'); await page.locator('.grid2 input[dir=ltr]').fill('+15555550142');
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    assert.deepEqual(await arenas(), [], 'nothing on the disk before a run');
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg.ok', { timeout: 120_000 });
+    assert.match(await page.inputValue('#dbgText'), /storage: new attachments go to the browser's disk \(OPFS\)/);
+    const used = await arenas();
+    assert.equal(used.length, 1, 'one arena file'); assert.ok(used[0].size > 4 * 3000, 'the encrypted attachments are in it');
+
+    // save in parts: a part size of 1000 bytes (an option only this test adds) gives one part per file
+    await page.evaluate(() => { const s = document.getElementById('partSel'); s.append(new Option('test', '0.001')); s.value = '0.001'; });
+    await page.locator('#gMsg button.primary').click();
+    await page.waitForSelector('.partLink', { timeout: 60_000 });
+    const links = page.locator('.partLink'); const k = await links.count();
+    assert.ok(k >= 4, `several parts (${k})`);
+    assert.match(await links.first().innerText(), new RegExp(`^Part 1 of ${k} \\(`));
+    const out = path.join(tmp, 'unpacked');
+    for (let i = 0; i < k; i++) {
+      const [dl] = await Promise.all([page.waitForEvent('download'), links.nth(i).click()]);
+      assert.match(dl.suggestedFilename(), new RegExp(`-part${i + 1}of${k}\\.zip$`));
+      const zp = path.join(tmp, `part${i}.zip`); await dl.saveAs(zp);
+      await extractZip(ZipFS.open(zp), out); // all parts into the same folder
+    }
+    const snap = findSnapshots(out).at(-1); const keys = deriveKeys(snap, aep);
+    assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), keys)).ok, true, "Signal's validator accepts the backup made from the parts");
+    const v = verifySnapshot(snap, keys);
+    assert.equal(v.problems.length, 0, 'every attachment of every part is there and decrypts'); assert.equal(v.checkedAttachments, 4);
+
+    // after a reload nobody holds the arena any more: the new page sweeps it
+    await page.reload(); await page.waitForSelector('#langFlag svg');
+    await page.waitForFunction(async () => { const d = await navigator.storage.getDirectory(); for await (const [n] of d.entries()) if (n.startsWith('sci-arena-')) return false; return true; }, null, { timeout: 15_000 });
+    assert.deepEqual(problems, [], 'no page errors');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('browser version: without OPFS sync handles the import still works, in memory', { skip: !playwright && 'Playwright is not installed', timeout: 240_000 }, async () => {
+  const tmp = mkTmp('sci-web-nofs-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp);
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const photo = (n) => { const b = Buffer.alloc(3000 + n * 700, n); Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////', 'base64').copy(b); return b; }; // JPEG header, then filler
+  const lines = [], files = {};
+  for (let i = 1; i <= 4; i++) { lines.push(`[01.02.26, 10:0${i}:00] Zoe: \u200e<Anhang: 0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg>`); files[`WhatsApp Chat - Zoe/0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg`] = photo(i); }
+  files['WhatsApp Chat - Zoe/_chat.txt'] = Buffer.from(lines.join('\n') + '\n[01.02.26, 10:09:00] \u2800: Antwort\n');
+  fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Zoe.zip'), Buffer.from(zipSync(files)));
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US' })).newPage();
+    // the worker starts without sync access handles, as in a browser that lacks them
+    await page.route('**/worker.js', async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: 'delete globalThis.FileSystemFileHandle?.prototype.createSyncAccessHandle;\n' + await res.text() });
+    });
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    const arenas = () => page.evaluate(async () => { const d = await navigator.storage.getDirectory(); const out = []; for await (const [name, h] of d.entries()) if (name.startsWith('sci-arena-')) out.push({ name, size: (await h.getFile()).size }); return out; });
+    await page.goto(`${srv.url}/importer/debug/`); await page.waitForSelector('#langFlag svg');
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles(path.join(tmp, 'WhatsApp Chat - Zoe.zip'));
+    await page.waitForSelector('.chat', { timeout: 60_000 });
+    await page.locator('.chat input[type=radio][name^=m]').nth(1).check();
+    await page.locator('.grid2 input[dir=auto]').fill('Zoe'); await page.locator('.grid2 input[dir=ltr]').fill('+15555550142');
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg.ok', { timeout: 120_000 });
+    assert.match(await page.inputValue('#dbgText'), /storage: no OPFS here/);
+    assert.deepEqual(await arenas(), [], 'no arena file was left');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#gMsg button.primary').click()]);
+    const zp = path.join(tmp, 'out.zip'); await dl.saveAs(zp);
+    const out = path.join(tmp, 'unpacked'); await extractZip(ZipFS.open(zp), out);
+    const snap = findSnapshots(out).at(-1); const keys = deriveKeys(snap, aep);
+    assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), keys)).ok, true);
+    const v = verifySnapshot(snap, keys);
+    assert.equal(v.problems.length, 0); assert.equal(v.checkedAttachments, 4);
+    assert.deepEqual(problems, [], 'no page errors');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('debug page: remove chats and a new recovery key; the tools are only on /importer/debug/; the old key does not open the result', { skip: !playwright && 'Playwright is not installed', timeout: 240_000 }, async () => {
+  const tmp = mkTmp('sci-web-tools-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  assert.ok(fs.existsSync(path.join(site, 'importer', 'debug', 'index.html')), 'the debug page is under /importer/debug/');
+  assert.equal(fs.existsSync(path.join(site, 'debug')), false, 'and no longer at /debug/');
+  const { aep } = makeBackup(tmp, { crowd: 3 });
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const ctx = await browser.newContext({ acceptDownloads: true, locale: 'en-US' }); await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: srv.url }).catch(() => {});
+    const page = await ctx.newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    const open = async (url) => {
+      await page.goto(url); await page.waitForSelector('#langFlag svg');
+      const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+      await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    };
+    await open(`${srv.url}/importer/`);
+    assert.equal(await page.locator('#cD').isVisible(), false, 'the debug tools are not on the normal page');
+
+    await open(`${srv.url}/importer/debug/`);
+    assert.equal(await page.locator('#cD').isVisible(), true);
+    // remove the chat of "Ben Schulz" and the chat with only a number
+    await page.locator('#rmQ').fill('Ben');
+    await page.locator('#rmList label', { hasText: 'Ben Schulz' }).locator('input').check();
+    await page.locator('#rmQ').fill('');
+    await page.waitForSelector('#rmSum:has-text("1 chat(s) will be removed")', { timeout: 30_000 });
+    // the new key: suggested at once, 64 characters, another suggestion differs
+    await page.check('#rkOn');
+    const shown = async () => (await page.inputValue('#rkKey'));
+    const k1 = await shown();
+    assert.match(k1.replace(/ /g, ''), /^[a-z0-9]{64}$/); assert.equal(k1.split(' ').length, 16);
+    await page.click('#rkNew'); const k2 = await shown(); assert.notEqual(k1, k2);
+    await page.click('#rkCopy'); await page.waitForFunction(() => /Copied|copy it by hand/.test(document.getElementById('rkMsg').textContent));
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg.ok', { timeout: 120_000 });
+    assert.match(await page.locator('#gMsg').innerText(), /Removed 1 chat\(s\) with 3 messages/);
+    assert.match(await page.locator('#gMsg').innerText(), /NEW recovery key/);
+    assert.ok((await page.locator('#gMsg code').innerText()).replace(/\s/g, '') === k2.replace(/ /g, ''), 'the result shows the key that was used');
+
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#gMsg button.primary').click()]);
+    const zp = path.join(tmp, 'out.zip'); await dl.saveAs(zp);
+    const out = path.join(tmp, 'unpacked'); await extractZip(ZipFS.open(zp), out);
+    const snap = findSnapshots(out).at(-1), key = k2.replace(/ /g, '');
+    const keys = deriveKeys(snap, key);
+    assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), keys)).ok, true, "Signal's validator accepts it");
+    const chats = summarize(readFrames(snap, keys.mbk)).chats;
+    assert.equal(chats.some((c) => c.recipient?.name === 'Ben Schulz'), false, 'the chat is gone');
+    assert.equal(chats.length, 7, 'the other chats are there');
+    assert.throws(() => readFrames(snap, deriveKeys(snap, aep).mbk), 'the real key does not open the copy');
+    assert.equal(verifySnapshot(snap, key).problems.length, 0);
+    assert.deepEqual(problems, [], 'no page errors');
+  } finally { await browser.close(); srv.close(); }
+});

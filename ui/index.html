@@ -172,6 +172,23 @@
     <p class="small" data-i18n="merge.note"></p>
   </section>
 
+  <section class="card off" id="cD" hidden>
+    <h2>Debug tools</h2>
+    <p class="small">Only on this page. Make a trimmed copy of your backup that you can hand on for analysis: take out the chats you do not want to share,
+      add chats as usual (step 2), and give the copy a NEW recovery key so your real key stays private. All of it happens in this browser; nothing is uploaded.</p>
+    <label for="rmQ"><b>Remove chats from the new backup</b></label>
+    <input type="search" id="rmQ" dir="auto" autocomplete="off" spellcheck="false" placeholder="Search by name or number">
+    <div class="row" style="margin-top:6px"><button type="button" id="rmAll">Select all shown</button><button type="button" id="rmNone">Select none</button></div>
+    <div id="rmList"></div>
+    <div id="rmSum" class="small" role="status"></div>
+    <label class="check" style="margin-top:14px"><input type="checkbox" id="rkOn"><span><b>Protect the new backup with a NEW recovery key</b> (recommended before you hand it on)</span></label>
+    <div id="rkBox" hidden>
+      <div class="row"><input type="text" id="rkKey" readonly dir="ltr" spellcheck="false" aria-label="New recovery key" style="font-family:ui-monospace,monospace"><button type="button" id="rkCopy">Copy</button><button type="button" id="rkNew">Another suggestion</button></div>
+      <div id="rkMsg" class="small" role="status"></div>
+      <p class="small">This key opens only the new backup, not your real one. It is made here, never saved and never sent: copy it before you close the page.</p>
+    </div>
+  </section>
+
   <section class="card off" id="c2">
     <h2><span class="num">2</span> <span data-i18n="step2.title"></span></h2>
     <div id="dropExp" class="drop" data-i18n="step2.drop"></div>
@@ -234,7 +251,7 @@ const isHidden = (el) => (MASKABLE ? !el.classList.contains('shown') : el.type =
 const setHidden = (el, hide) => { if (MASKABLE) el.classList.toggle('shown', !hide); else el.type = hide ? 'password' : 'text'; };
 if (!MASKABLE) $('bkey').type = 'password';
 const { LANGS, T } = globalThis.I18N;
-const S = { backup: null, merges: [], items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
+const S = { backup: null, merges: [], removals: new Set(), rekey: { on: false, key: '' }, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
 const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 // ---------- language ----------
@@ -245,7 +262,7 @@ const detectLang = () => { for (const l of navigator.languages ?? [navigator.lan
 const errText = (e) => (e.code && (T[S.lang]['err.' + e.code] || T.en['err.' + e.code]) ? t('err.' + e.code, e.params ?? {}) : (e.message ?? e.error ?? String(e)));
 
 // ---------- debug report (browser version): what happened, step by step, without names ----------
-// Shown on /debug/ always and on the normal page as soon as something fails. It is built from the steps the engine reports (counts only),
+// Shown on /importer/debug/ always and on the normal page as soon as something fails. It is built from the steps the engine reports (counts only),
 // every call the page makes, errors with their full stack, and the browser's limits. File names, chat names and numbers are replaced.
 const DEBUG = WEB && (/\/debug\/?$/.test(location.pathname) || /[?&]debug\b/.test(location.search));
 const DBG = { t0: performance.now(), lines: [], errors: 0, prev: null, storage: '', hidden: false };
@@ -486,7 +503,7 @@ $('privLock').onclick = async () => { try { await api('/api/lock'); } catch { /*
 /** The program forgot the key and the opened chats: show step 1 again. */
 function onLocked(why) {
   clearTimeout(S.planTimer); S.planNo++; // a preview that is still planned or running must not use the wiped backup
-  S.backup = null; S.items = []; S.merges = []; S.result = null; S.lockedWhy = why;
+  S.backup = null; S.items = []; S.merges = []; S.removals = new Set(); S.rekey = { on: false, key: '' }; S.result = null; S.lockedWhy = why;
   $('bkey').value = ''; setHidden($('bkey'), true); $('c1').classList.remove('done'); $('c2').classList.add('off');
   box($('bMsg')); box($('eMsg')); box($('gMsg')); box($('gStatus')); box($('bigMsg'));
   paintNotice(); render(); updatePreview();
@@ -690,7 +707,7 @@ function lockedCard(it) {
 }
 
 function render() {
-  renderMerge();
+  renderMerge(); renderDebugTools();
   const list = $('list'); list.replaceChildren();
   const allChats = S.backup?.chats ?? [];
   for (const it of S.items) {
@@ -794,6 +811,41 @@ $('mgAdd').onclick = () => {
   renderMerge(); schedulePlan();
 };
 
+// ---------- debug tools (debug page only): remove chats, a new recovery key ----------
+const editsCount = () => S.removals.size + (S.rekey.on ? 1 : 0);
+/** A random recovery key: 64 characters a-z and 0-9 (the form Signal's backups use), from the browser's secure random numbers; no bias. */
+function suggestKey() {
+  const letters = 'abcdefghijklmnopqrstuvwxyz0123456789', buf = new Uint8Array(1), out = [];
+  while (out.length < 64) { crypto.getRandomValues(buf); if (buf[0] < 252) out.push(letters[buf[0] % 36]); } // 252 = 7 * 36
+  return out.join('');
+}
+const keyShown = (k) => k.match(/.{4}/g).join(' '); // groups of four are easier to read and to copy; the spaces are ignored
+async function copyText(text, msgEl) {
+  try { await navigator.clipboard.writeText(text); msgEl.textContent = 'Copied.'; }
+  catch { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand?.('copy'); ta.remove(); msgEl.textContent = ok ? 'Copied.' : 'Select the key and copy it by hand.'; }
+}
+function showKey() { $('rkKey').value = S.rekey.on ? keyShown(S.rekey.key) : ''; $('rkBox').hidden = !S.rekey.on; }
+function fillRemoveList() {
+  const chats = S.backup?.chats ?? [], { list, hidden } = offered(chats, $('rmQ').value, null, null), shown = list.slice(0, 300);
+  $('rmList').replaceChildren(
+    ...shown.map((c) => h('label', { class: 'check', dir: 'auto' },
+      h('input', { type: 'checkbox', checked: S.removals.has(String(c.chatId)), onchange: (e) => { e.target.checked ? S.removals.add(String(c.chatId)) : S.removals.delete(String(c.chatId)); schedulePlan(); } }),
+      h('span', {}, (c.type === 'self' ? t('card.noteToSelf') : c.type === 'group' ? visible(c.name) + ' (group)' : mergeLabel(c)) + ' · ' + c.messageCount))),
+    ...(list.length > shown.length ? [h('p', { class: 'small' }, `${list.length - shown.length} more: narrow the search.`)] : []),
+    ...(hidden ? [h('p', { class: 'small' }, `${hidden} contacts without a name or number are not listed (search finds them).`)] : []));
+}
+function renderDebugTools() {
+  const card = $('cD'); card.hidden = !DEBUG; card.classList.toggle('off', !S.backup);
+  if (!DEBUG || !S.backup) return;
+  fillRemoveList(); showKey();
+}
+$('rmQ').oninput = fillRemoveList;
+$('rmAll').onclick = () => { const ids = offered(S.backup?.chats ?? [], $('rmQ').value, null, null).list.slice(0, 300); ids.forEach((c) => S.removals.add(String(c.chatId))); fillRemoveList(); schedulePlan(); };
+$('rmNone').onclick = () => { S.removals.clear(); fillRemoveList(); schedulePlan(); };
+$('rkOn').onchange = (e) => { S.rekey.on = e.target.checked; if (S.rekey.on && !S.rekey.key) S.rekey.key = suggestKey(); $('rkMsg').textContent = ''; showKey(); schedulePlan(); };
+$('rkNew').onclick = () => { S.rekey.key = suggestKey(); $('rkMsg').textContent = ''; showKey(); };
+$('rkCopy').onclick = () => copyText(S.rekey.key, $('rkMsg'));
+
 // ---------- preview (what would be imported, what is a duplicate) ----------
 /** Kinds of content that are switched off in step 3, as { image: false, ... } (kinds that stay on are not listed). */
 const CONTENT = ['text', 'calls', 'image', 'video', 'audio', 'sticker', 'file'];
@@ -807,16 +859,18 @@ const jobsOf = () => S.items.filter((i) => i.include && !i.needsPassword).map((i
 function schedulePlan() {
   clearTimeout(S.planTimer); S.plan = null; updatePreview();
   const jobs = jobsOf(), merges = mergesOn().map(({ from, into }) => ({ from, into }));
-  if (!S.backup || !(jobs.length || merges.length)) return;
+  if (!S.backup || !(jobs.length || merges.length || editsCount())) return;
   const no = ++S.planNo;
   S.planTimer = setTimeout(async () => {
-    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady), merges }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), merges, r }; updatePreview(); } }
+    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady), merges, ...editsOf() }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), merges, r }; updatePreview(); } }
     catch (e) { if (no === S.planNo) { S.plan = { error: e }; updatePreview(); } }
   }, 350);
 }
+/** What the debug tools add to a request: the chats to remove and the new key. */
+const editsOf = () => ({ removals: [...S.removals], rekey: S.rekey.on ? S.rekey.key : undefined });
 const jobReady = (j) => j.me && !j.unmapped?.length && (j.target.mode === 'existing' ? j.target.chatId : j.target.name?.trim() && j.target.phone?.trim());
 function updatePreview() {
-  const jobs = jobsOf(), ms = mergesOn(); let ok = (jobs.length > 0 || ms.length > 0) && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0;
+  const jobs = jobsOf(), ms = mergesOn(); const edits = editsCount(); let ok = (jobs.length > 0 || ms.length > 0 || edits > 0) && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0;
   const byId = new Map();
   if (S.plan?.r) S.plan.jobs.forEach((j, n) => byId.set(j.id, S.plan.r.results[n]));
   for (const j of jobs) {
@@ -846,11 +900,21 @@ function updatePreview() {
     else if (!res.ok) { ok = false; el.replaceChildren(h('span', { class: 'bad' }, errText(res))); }
     else el.replaceChildren(t('merge.preview', { moved: res.moved, dup: res.duplicates }));
   });
-  $('c3').classList.toggle('off', !S.backup || !(jobs.length || ms.length));
-  $('sum').textContent = jobs.length || ms.length
-    ? [jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : null, ms.length ? t('step3.mergeCount', { k: ms.length }) : null].filter(Boolean).join(' ')
+  const rm = S.plan?.r?.removal;
+  if (S.removals.size || S.rekey.on) {
+    if (S.plan?.error) ok = false;
+    else if (!S.plan?.r) ok = false;
+    else if (rm && !rm.ok) ok = false;
+  }
+  if (DEBUG) $('rmSum').replaceChildren(...(S.removals.size
+    ? [S.plan?.error ? h('span', { class: 'bad' }, errText(S.plan.error)) : !S.plan?.r ? spin(t('pv.checking')) : rm?.ok === false ? h('span', { class: 'bad' }, errText(rm)) : h('span', {}, `${S.removals.size} chat(s) will be removed: ${rm?.messages ?? 0} messages and ${rm?.media ?? 0} media files (only those no other chat uses).`)]
+    : []));
+  $('c3').classList.toggle('off', !S.backup || !(jobs.length || ms.length || edits));
+  $('sum').textContent = jobs.length || ms.length || edits
+    ? [jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : null, ms.length ? t('step3.mergeCount', { k: ms.length }) : null,
+      S.removals.size ? `${S.removals.size} chat(s) removed.` : null, S.rekey.on ? 'New recovery key.' : null].filter(Boolean).join(' ')
     : t('step3.noChats');
-  $('go').disabled = !(ok && (newTotal > 0 || ms.length > 0) && $('opath').value.trim()) || S.busy;
+  $('go').disabled = !(ok && (newTotal > 0 || ms.length > 0 || edits > 0) && $('opath').value.trim()) || S.busy;
 }
 $('opath').oninput = updatePreview; $('stk').onchange = schedulePlan;
 
@@ -859,29 +923,40 @@ $('opath').oninput = updatePreview; $('stk').onchange = schedulePlan;
 function saveBox() {
   const status = h('div', { class: 'small', style: 'margin-top:6px' });
   const progress = (done, total) => { status.textContent = t('web.saving', { pct: total ? Math.floor((done * 100) / total) : 0 }); };
+  const sizeOf = (bytes) => (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB');
+  const partsBox = h('div', { class: 'parts' }), partSel = h('select', { id: 'partSel', 'aria-label': t('web.partsLabel') },
+    [['0', t('web.partOne')], ...[500, 1000, 2000].map((n) => [String(n), t('web.partsOf', { n })])].map(([v, l]) => h('option', { value: v, selected: v === '1000' }, l)));
+  const showParts = (parts) => {
+    partsBox.replaceChildren(...(parts.length > 1 ? [h('div', { class: 'small' }, t('web.partsReady', { k: parts.length })),
+      ...parts.map((x, i) => h('div', { class: 'row' }, h('a', { href: x.url, download: x.name, class: 'partLink' }, t('web.partLink', { i: i + 1, k: parts.length, size: sizeOf(x.size) }))))] : []));
+    return parts.length > 1 ? { text: t('web.partsReady', { k: parts.length }) } : null;
+  };
   const run = (btn, fn, doneText) => async () => {
-    btn.disabled = true; progress(0, 0); dbgLog('save: start');
-    try { await fn(progress); status.textContent = t(doneText); dbgLog('save: done'); } catch (e) { if (e?.name === 'AbortError') { status.textContent = ''; dbgLog('save: cancelled'); } else { dbgErr('save', e); status.replaceChildren(note('bad', errText(e))); } }
+    btn.disabled = true; progress(0, 0); dbgLog('save: start'); partsBox.replaceChildren();
+    try { const r = await fn(progress); status.textContent = r?.text ?? t(doneText); dbgLog('save: done'); } catch (e) { if (e?.name === 'AbortError') { status.textContent = ''; dbgLog('save: cancelled'); } else { dbgErr('save', e); status.replaceChildren(note('bad', errText(e))); } }
     btn.disabled = false;
   };
   const zipBtn = h('button', { class: 'primary' }, t('web.saveZip'));
-  zipBtn.onclick = run(zipBtn, (p) => SCI_WEB.saveZip(p), 'web.saveDone');
-  const kids = [h('div', { class: 'row', style: 'margin-top:10px' }, zipBtn)];
+  zipBtn.onclick = run(zipBtn, async (p) => showParts((await SCI_WEB.saveZip(p, Number(partSel.value))).parts), 'web.saveDone');
+  const kids = [h('div', { class: 'row', style: 'margin-top:10px' }, zipBtn), h('div', { class: 'row small', style: 'margin-top:6px' }, h('span', {}, t('web.partsLabel')), partSel)];
   if (SCI_WEB.canSaveFolder) { const folderBtn = h('button', {}, t('web.saveFolder')); folderBtn.onclick = run(folderBtn, (p) => SCI_WEB.saveFolder(p), 'web.saveFolderDone'); kids[0].append(folderBtn); }
-  kids.push(status, h('div', { class: 'small', style: 'margin-top:6px' }, t('web.zipNote')));
+  kids.push(status, partsBox, h('div', { class: 'small', style: 'margin-top:6px' }, t('web.zipNote')));
   return h('div', {}, kids);
 }
 function resultNode(r) {
-  const failed = r.results.filter((x) => !x.ok), failedMerges = (r.merges ?? []).filter((x) => !x.ok);
+  const failed = r.results.filter((x) => !x.ok), failedMerges = [...(r.merges ?? []), ...(r.removal ? [{ ...r.removal, removal: true }] : [])].filter((x) => !x.ok);
   const valid = r.validation?.ok || (WEB && r.validation?.skipped);
   const out = h('div', { class: 'msg ' + (failed.length || failedMerges.length ? 'bad' : valid ? 'ok' : 'warn') });
   if (failed.length || failedMerges.length) out.append(h('div', {}, t('step3.failedHead')), h('ul', { class: 'res' }, [
     ...failed.map((f) => h('li', { dir: 'auto' }, `${visible(f.label)}: ${errText(f)}`)),
-    ...failedMerges.map((f) => h('li', { dir: 'auto' }, `${mergeLabel(chatById(f.from))} → ${mergeLabel(chatById(f.into))}: ${errText(f)}`))]));
+    ...failedMerges.map((f) => h('li', { dir: 'auto' }, `${f.removal ? 'Remove chats' : mergeLabel(chatById(f.from)) + ' → ' + mergeLabel(chatById(f.into))}: ${errText(f)}`))]));
   else {
     out.append(h('div', {}, r.validation?.ok ? t('step3.done') : valid ? t('step3.doneUnchecked') : t('step3.notValid', { error: r.validation?.error })),
       h('ul', { class: 'res' }, r.results.map((x) => h('li', { dir: 'auto' }, t('step3.line', { label: visible(x.label), target: x.createdChat ? t('step3.newChat') : visible(x.targetName ?? ''), added: addedCount(x.stats), dup: x.stats.skippedExisting })))),
       ...(r.merges?.length ? [h('ul', { class: 'res' }, r.merges.map((x) => h('li', { dir: 'auto' }, t('step3.mergeLine', { from: visible(x.fromName), into: visible(x.intoName), moved: x.moved, dup: x.duplicates }))))] : []),
+      ...(r.removal?.ok ? [h('div', { class: 'small', style: 'margin-top:8px' }, `Removed ${r.removal.chats} chat(s) with ${r.removal.messages} messages and ${r.removal.media} media files.`)] : []),
+      ...(r.rekeyed ? [h('div', { style: 'margin-top:8px' }, h('b', {}, 'The new backup needs this NEW recovery key (not your real one):'),
+        h('div', { class: 'row', style: 'margin-top:4px' }, h('code', { dir: 'ltr', style: 'word-break:break-all' }, keyShown(S.rekey.key)), (() => { const m = h('span', { class: 'small' }); return h('span', {}, h('button', { type: 'button', onclick: () => copyText(S.rekey.key, m) }, 'Copy'), ' ', m); })()))] : []),
       h('div', { class: 'small', style: 'margin-top:8px' }, t('step3.integrity', { a: r.verification.checkedAttachments, p: r.verification.problems.length, m: r.newMedia })),
       ...(WEB ? [] : [h('div', { style: 'margin-top:8px' }, t('step3.output') + ' ', h('code', { dir: 'ltr' }, r.outSnapshot))]),
       h('div', { class: 'small', style: 'margin-top:6px' }, t(WEB ? 'web.restore' : 'step3.restore')),
@@ -893,7 +968,7 @@ function resultNode(r) {
 $('go').onclick = async () => {
   S.busy = true; $('go').disabled = true; box($('gMsg')); box($('gStatus'), () => spin(t('step3.running')));
   try {
-    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), merges: mergesOn().map(({ from, into }) => ({ from, into })), outPath: $('opath').value.trim() });
+    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), merges: mergesOn().map(({ from, into }) => ({ from, into })), ...editsOf(), outPath: $('opath').value.trim() });
     box($('gMsg'), () => resultNode(r));
   } catch (e) { box($('gMsg'), () => note('bad', errText(e))); }
   S.busy = false; box($('gStatus')); updatePreview();

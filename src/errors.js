@@ -1,6 +1,8 @@
 // Errors that are shown to the user. Each has a stable `code` and parameters, so the UI can show it in the
 // chosen language; `message` is the English text used by the command line and as a fallback.
 const TEXT = {
+  removeChatMissing: () => 'A chat that should be removed is not in the backup.',
+  removeTargetUsed: () => 'A chat that should be removed is also the target of an import.',
   keyInvalid: () => 'The recovery key is invalid (expected 64 characters).',
   keyWrong: () => 'HMAC check failed - wrong key or damaged file.',
   needBackupAndKey: () => 'Please choose the Signal backup and enter the recovery key.',

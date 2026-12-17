@@ -112,15 +112,18 @@ window.fetch = async (input, init = {}) => {
 
 // ---------- saving the result ----------
 const stamp = () => new Date().toISOString().slice(0, 10);
-async function saveZip(progress) {
+async function saveZip(progress, partMb = 0) {
   onProgress = progress;
   try {
-    const blob = await call('zip');
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `SignalBackups-${stamp()}.zip`; a.hidden = true;
-    document.body.append(a); a.click();
-    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 10 * 60 * 1000); // long enough for a slow save of a big file
-    return { size: blob.size, url, name: a.download };
+    const blobs = await call('zip', { partBytes: partMb * 1_000_000 }); // one Blob, or several when parts were asked for
+    const day = stamp();
+    const parts = blobs.map((blob, i) => ({ url: URL.createObjectURL(blob), size: blob.size, name: blobs.length > 1 ? `SignalBackups-${day}-part${i + 1}of${blobs.length}.zip` : `SignalBackups-${day}.zip` }));
+    if (parts.length === 1) { // one file: saved at once; with parts the page offers one link per part (a browser only allows a download per tap)
+      const a = document.createElement('a'); a.href = parts[0].url; a.download = parts[0].name; a.hidden = true;
+      document.body.append(a); a.click(); setTimeout(() => a.remove(), 1000);
+    }
+    setTimeout(() => parts.forEach((p) => URL.revokeObjectURL(p.url)), 6 * 60 * 60 * 1000); // long enough for a slow save of a big file
+    return { parts };
   } finally { onProgress = null; }
 }
 const canSaveFolder = typeof window.showDirectoryPicker === 'function';

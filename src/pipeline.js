@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { UserError } from './errors.js';
-import { deriveKeys, readFrames, summarize, writeSnapshot } from './backup.js';
+import { deriveKeys, newKeys, readFrames, summarize, writeSnapshot } from './backup.js';
 import { buildFrames, createContactChat, phoneDigits } from './importer.js';
 import { mergeChats } from './merge.js';
+import { removeChats } from './remove.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
 import { ZipFS, openExport } from './zipfs.js';
@@ -14,13 +15,14 @@ import { detectSource } from './sources/index.js';
  * Carry the media files (files/) of the existing backup over into the output as private copies (mode 0600).
  * Hard links are not used: they would share the permissions of the original files and tie the output to them.
  */
-function mirrorFiles(srcFilesDir, dstFilesDir) {
+function mirrorFiles(srcFilesDir, dstFilesDir, skip = null) {
   if (!fs.existsSync(srcFilesDir)) return 0;
   let n = 0;
   for (const d of fs.readdirSync(srcFilesDir, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
     fs.mkdirSync(path.join(dstFilesDir, d.name), { recursive: true, mode: 0o700 });
     for (const f of fs.readdirSync(path.join(srcFilesDir, d.name))) {
+      if (skip?.has(f)) continue; // media of removed chats stays out of the new backup
       const src = path.join(srcFilesDir, d.name, f), dst = path.join(dstFilesDir, d.name, f);
       if (fs.existsSync(dst)) continue;
       fs.copyFileSync(src, dst, fs.constants.COPYFILE_FICLONE);
@@ -67,15 +69,18 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  * @param {object[]} o.jobs       { label, exportDir, source, me?, timeZone?, stickers?, content? (kinds to leave out, see content.js), loaded?,
  *                                  target: {mode:'existing', chatId} | {mode:'new', name, phone} }
  * @param {{from: bigint, into: bigint}[]} [o.merges]  one-to-one chats to merge after the imports: the messages of `from` move into `into`
+ * @param {bigint[]} [o.removals]  chats to remove after the imports and merges (with their messages and media; used by the debug page)
+ * @param {string} [o.rekey]  write the new backup under this NEW recovery key (the original keeps its key)
  * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
  * @param {Function|null} [o.validate]  checks the written `main` file (default: libsignal's validator, which needs Node);
  *                                 null = do not validate (the browser version, which has no native libsignal)
+ * @param {Function|null} [o.stash]  browser version: takes the encrypted bytes of a new attachment and returns a stand-in that lives outside the memory
  * @param {boolean} [o.verifyNewOnly]  only decrypt the NEW attachments again (default: all of them, old ones included)
  */
 export async function runJobs(o) {
   const dryRun = !o.outDir;
   const log = (text) => { try { o.log?.(text); } catch { /* logging never breaks an import */ } }; // counts and stages only, never names or message text
-  log(`${dryRun ? 'preview' : 'import'}: ${o.jobs.length} export(s), ${(o.merges ?? []).length} merge(s)`);
+  log(`${dryRun ? 'preview' : 'import'}: ${o.jobs.length} export(s), ${(o.merges ?? []).length} merge(s), ${(o.removals ?? []).length} removal(s)${o.rekey ? ', new key' : ''}`);
   const { k, frames } = o.session ?? inspectBackup(o.snapshotDir, o.key);
   const working = [...frames];
   let summary = summarize(working);
@@ -113,7 +118,7 @@ export async function runJobs(o) {
           res.createdChat = { name: job.target.name, phone: `+${digits}` };
         }
       }
-      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null });
+      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null, stash: o.stash ?? null });
       const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
       if (chat.recipient?.type === 'group') {
         // Every sender of the export (except you) must be matched with a member of the Signal group.
@@ -152,17 +157,32 @@ export async function runJobs(o) {
       Object.assign(r, { ok: true, moved: done.moved, duplicates: done.duplicates, fromName: done.fromName, intoName: done.intoName });
     } catch (e) { r.error = e.message; r.code = e.code; r.params = e.params; }
   }
-  const out = { results, merges, total, warnings: [...new Set(warnings)] };
+  // Removing whole chats (last, so what was imported or merged into a chat that is removed goes with it)
+  let removal = null, dropMedia = null;
+  if (o.removals?.length) {
+    removal = { ok: false, chats: o.removals.length };
+    try {
+      const targets = new Set(o.jobs.filter((j) => j.target.mode === 'existing').map((j) => j.target.chatId));
+      const intoOrFrom = new Set([...targets, ...(o.merges ?? []).map((m) => m.into)]);
+      if (o.removals.some((id) => intoOrFrom.has(id))) throw new UserError('removeTargetUsed');
+      const done = removeChats(working, summarize(working), o.removals);
+      working.splice(0, working.length, ...done.frames); dropMedia = done.dropMedia;
+      Object.assign(removal, { ok: true, chats: done.chats, messages: done.messages, media: done.dropMedia.size });
+    } catch (e) { removal.error = e.message; removal.code = e.code; removal.params = e.params; }
+  }
+  let newKey = null;
+  if (o.rekey) { try { newKey = newKeys(o.rekey); } catch (e) { removal = removal ?? { ok: true }; Object.assign(removal, { ok: false, error: e.message, code: e.code, params: e.params }); } }
+  const out = { results, merges, removal, rekeyed: !!newKey, total, warnings: [...new Set(warnings)] };
   if (dryRun) return out;
-  if (results.some((r) => !r.ok) || merges.some((r) => !r.ok)) return { ...out, aborted: true }; // one failure: nothing is written
-  if (!results.some((r) => r.ok) && !merges.some((r) => r.ok)) return out;
+  if (results.some((r) => !r.ok) || merges.some((r) => !r.ok) || (removal && !removal.ok)) return { ...out, aborted: true }; // one failure: nothing is written
+  if (!results.some((r) => r.ok) && !merges.some((r) => r.ok) && !removal && !newKey) return out;
 
   log(`write: ${working.length} frames, ${blobs.length} new media files`);
   // Output goes to its own folder; the originals stay untouched.
   const parent = path.dirname(o.snapshotDir);
   const outParent = path.join(o.outDir, 'SignalBackups');
   fs.mkdirSync(outParent, { recursive: true, mode: 0o700 });
-  out.linkedMedia = mirrorFiles(path.join(parent, 'files'), path.join(outParent, 'files'));
+  out.linkedMedia = mirrorFiles(path.join(parent, 'files'), path.join(outParent, 'files'), dropMedia);
   for (const { name, blob } of blobs) {
     const d = path.join(outParent, 'files', name.slice(0, 2));
     fs.mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -170,13 +190,15 @@ export async function runJobs(o) {
   }
   log('write: media files copied, writing the snapshot');
   const oldIndex = fs.existsSync(path.join(o.snapshotDir, 'files')) ? fs.readFileSync(path.join(o.snapshotDir, 'files')) : Buffer.alloc(0);
-  const filesIndex = Buffer.concat([oldIndex, ...blobs.map((b) => indexEntry(b.name))]);
-  const written = writeSnapshot(outParent, working, { mbk: k.mbk, metaKey: k.metaKey, backupId: k.backupId, filesIndex });
+  const keptIndex = !dropMedia?.size ? oldIndex : Buffer.concat(Array.from({ length: Math.floor(oldIndex.length / 67) }, (_, i) => oldIndex.subarray(i * 67, i * 67 + 67)).filter((e) => !dropMedia.has(e.subarray(3).toString('ascii'))));
+  const filesIndex = Buffer.concat([keptIndex, ...blobs.map((b) => indexEntry(b.name))]);
+  const kOut = newKey ?? k; // under a new recovery key the keys of the new backup differ
+  const written = writeSnapshot(outParent, working, { mbk: kOut.mbk, metaKey: kOut.metaKey, backupId: kOut.backupId, filesIndex });
   log('write: snapshot written');
   const validate = o.validate === undefined ? (await import('./validate.js')).validateMain : o.validate;
-  out.validation = validate ? await validate(written.main, k) : { ok: null, skipped: true, error: null, unknownFields: [] };
+  out.validation = validate ? await validate(written.main, kOut) : { ok: null, skipped: true, error: null, unknownFields: [] };
   log('verify: start');
-  out.verification = verifySnapshot(written.dir, o.session?.k ?? o.key, { only: o.verifyNewOnly ? new Set(blobs.map((b) => b.name)) : null });
+  out.verification = verifySnapshot(written.dir, kOut, { only: o.verifyNewOnly ? new Set(blobs.map((b) => b.name)) : null });
   log(`verify: checked ${out.verification.checkedAttachments}, not stored ${out.verification.notStored}, problems ${out.verification.problems.length}`);
   out.outSnapshot = written.dir;
   out.newMedia = blobs.length;

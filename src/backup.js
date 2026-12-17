@@ -40,9 +40,22 @@ export function deriveKeys(snapshotDir, shownKey) {
   const { iv, ct } = parseMetadata(meta);
   const metaKey = hkdf(backupKey, label('20241011_SIGNAL_LOCAL_BACKUP_METADATA_KEY'), 32);
   const backupId = aesCtr(metaKey, iv, ct);
+  return { backupKey, backupId, metaKey, mbk: messageKeys(backupKey, backupId) };
+}
+
+function messageKeys(backupKey, backupId) {
   const okm = hkdf(backupKey, Buffer.concat([label('20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:'), backupId]), 64);
-  const mbk = { hmacKey: okm.subarray(0, 32), aesKey: okm.subarray(32, 64) };
-  return { backupKey, backupId, metaKey, mbk };
+  return { hmacKey: okm.subarray(0, 32), aesKey: okm.subarray(32, 64) };
+}
+
+/** Keys for a backup under a NEW recovery key (with a new backup id): the same shape as deriveKeys() returns. */
+export function newKeys(shownKey) {
+  const aep = normalizeKey(shownKey);
+  if (!/^[a-z0-9]{64}$/.test(aep)) throw new UserError('keyInvalid');
+  const backupKey = hkdf(Buffer.from(aep, 'ascii'), label('20240801_SIGNAL_BACKUP_KEY'), 32);
+  const metaKey = hkdf(backupKey, label('20241011_SIGNAL_LOCAL_BACKUP_METADATA_KEY'), 32);
+  const backupId = crypto.randomBytes(16);
+  return { backupKey, backupId, metaKey, mbk: messageKeys(backupKey, backupId) };
 }
 
 const aesCtr = (key, iv12, data) => {

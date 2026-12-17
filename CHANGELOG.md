@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0
+
+Large chats in the browser
+- New attachments are written (already encrypted) to a temporary file in the browser's own file storage (OPFS) instead of being kept in
+  memory, and the result is put together from slices of that file. Peak memory of the whole browser fell from 1371 MB to 1006 MB with an
+  invented 419 MB export of photos (what the import adds on top of the export: about 880 MB to about 510 MB). One huge file is still
+  handled in memory. Without OPFS (or when it fails) the old behaviour applies. A leftover file of a closed tab is deleted at the next visit.
+- The result can be saved in **several ZIPs** (about 500 MB / 1 GB / 2 GB; default 1 GB; one ZIP is possible): unzip all parts into the same folder.
+- Fewer copies while encrypting and while the cipher shim finishes a file.
+- Not tested: iPhone/Safari (no WebKit here); real exports of 800 MB or more.
+
+Debug page
+- The debug page moved to **`/importer/debug/`** (the old `/debug/` redirects there).
+- New **debug tools** (only there): take chats out of the new backup (with their messages and the media only they used), and protect
+  the result with a **new recovery key** (random suggestion with a copy button), so a trimmed copy can be handed on without the real key.
+  Checked with libsignal's validator: the result opens with the new key and not with the old one. Contact entries of removed chats stay.
+
 ## 0.6.9
 
 Fixes

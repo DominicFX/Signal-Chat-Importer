@@ -62,7 +62,7 @@ The browser version (static files, no server code) runs the same program inside 
 
 - **No upload, no storage.** The page's Content-Security-Policy is `default-src 'none'` with `connect-src 'none'`: the page and its
   worker cannot open any network connection, load third-party code or send beacons. There are no cookies, no `localStorage`, no
-  analytics. Chats, the backup and the recovery key exist only in the memory of the tab. The one exception is the debug log (at most 200
+  analytics. Chats, the backup and the recovery key exist only in the memory of the tab. The exceptions: (1) since 0.7.0 the **new media, already encrypted** with their own file keys, are written to a temporary file in the browser's private file storage (OPFS) while the backup is made, so that large imports do not fill the memory; the file holds no keys, is deleted when the run ends or the page is wiped, and one left behind by a closed tab is deleted by the next visit (a Web Lock tells a leftover from one in use); (2) the debug log (at most 200
   lines: steps, counts, timings and error texts with file names, chat names and phone numbers replaced; no message text, key or file
   content) in the tab's `sessionStorage`, so that a report survives a reload; it is gone when the tab is closed or *Clear log* is pressed.
 - **Wiping.** Locking, the idle timeout (15 minutes) and `wipe` overwrite the byte arrays of the virtual file system and forget the

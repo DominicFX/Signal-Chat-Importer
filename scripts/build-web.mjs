@@ -63,9 +63,9 @@ fs.writeFileSync(path.join(out, 'importer', 'index.html'),
   `${head}<link rel="stylesheet" href="ui.css">\n</head>\n<body>${body[1]}` +
   '<script src="app.js"></script>\n<script src="flags.js"></script>\n<script src="i18n.js"></script>\n<script src="ui.js"></script>\n</body>\n</html>\n');
 
-// ---- the debug page: the same importer, with its debug report always visible (served at /debug/, files shared with /importer/) ----
-fs.mkdirSync(path.join(out, 'debug'), { recursive: true });
-fs.writeFileSync(path.join(out, 'debug', 'index.html'),
+// ---- the debug page: the same importer, with its debug report always visible (served at /importer/debug/, files shared with /importer/) ----
+fs.mkdirSync(path.join(out, 'importer', 'debug'), { recursive: true });
+fs.writeFileSync(path.join(out, 'importer', 'debug', 'index.html'),
   fs.readFileSync(path.join(out, 'importer', 'index.html'), 'utf8')
     .replace('<meta name="referrer"', '<meta name="robots" content="noindex">\n<meta name="referrer"')
     .replace('<title>Signal Chat Importer</title>', '<title>Signal Chat Importer - debug</title>')

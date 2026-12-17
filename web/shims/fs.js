@@ -3,6 +3,9 @@
 //  - The old media files of a Signal backup can be hundreds of megabytes. They are only *referenced* (as File objects
 //    chosen by the user) and are never read into memory: the program just copies them from the old backup to the new
 //    one, which here means pointing at the same File. They are read once, when the result is saved.
+//  - The NEW attachments (encrypted) can be just as big. In a browser that has the origin-private file system (OPFS) they are written into one
+//    file there as soon as they are made (the "arena"), and the virtual file only remembers where they are. The memory stays small; the
+//    result is put together from slices of that file when it is saved. Without OPFS they are held in memory like before.
 import { Buffer } from 'buffer';
 import path from './path.js';
 
@@ -27,7 +30,12 @@ const parentOf = (p, create) => {
   for (const s of parts) { if (!n.kids.has(s)) { if (!create) throw err('ENOENT', 'no such file or directory', p); n.kids.set(s, root()); } n = n.kids.get(s); if (!n.dir) throw err('ENOTDIR', 'not a directory', p); }
   return [n, name];
 };
-const size = (n) => (n.data ? n.data.length : n.blob ? n.blob.size : 0);
+const size = (n) => (n.data ? n.data.length : n.ref ? n.ref.length : n.blob ? n.blob.size : 0);
+/** Where a new attachment lives in the arena (OPFS file). Passed to writeFileSync instead of the bytes. */
+class ArenaRef { constructor(arena, off, length) { this.arena = arena; this.off = off; this.length = length; } }
+let arena = null; // { name, dir, fileHandle, handle (sync access handle; null once closed), size, file (a File of the finished arena) }
+const opfsRoot = async () => { try { return (await globalThis.navigator?.storage?.getDirectory?.()) ?? null; } catch { return null; } };
+const ARENA = 'sci-arena-';
 const asBytes = (d) => (typeof d === 'string' ? Buffer.from(d, 'utf8') : d instanceof Uint8Array ? d : Buffer.from(d));
 
 export const existsSync = (p) => find(p) !== null;
@@ -35,12 +43,20 @@ export function readFileSync(p, opt) {
   const n = find(p);
   if (!n) throw err('ENOENT', 'no such file or directory', p);
   if (n.dir) throw err('EISDIR', 'illegal operation on a directory', p);
+  if (n.ref) { // a new attachment kept in the arena: read it back (the check after writing does)
+    if (!n.ref.arena.handle) throw err('EBUSY', 'the arena is closed', p);
+    const out = Buffer.alloc(n.ref.length); n.ref.arena.handle.read(out, { at: n.ref.off });
+    const e2 = typeof opt === 'string' ? opt : opt?.encoding; return e2 ? out.toString(e2) : out;
+  }
   if (!n.data) throw err('EBUSY', 'this file is only referenced, not loaded (browser version)', p);
   const buf = Buffer.from(n.data.buffer, n.data.byteOffset, n.data.byteLength);
   const enc = typeof opt === 'string' ? opt : opt?.encoding;
   return enc ? buf.toString(enc) : buf;
 }
-export function writeFileSync(p, data) { const [dir, name] = parentOf(p, false); dir.kids.set(name, { dir: false, data: asBytes(data), blob: null }); }
+export function writeFileSync(p, data) {
+  const [dir, name] = parentOf(p, false);
+  dir.kids.set(name, data instanceof ArenaRef ? { dir: false, data: null, blob: null, ref: data } : { dir: false, data: asBytes(data), blob: null });
+}
 export function mkdirSync(p, opt) { if (opt?.recursive) return void ensureDir(p); const [dir, name] = parentOf(p, false); if (dir.kids.has(name)) throw err('EEXIST', 'file already exists', p); dir.kids.set(name, root()); }
 export function readdirSync(p, opt) {
   const n = find(p);
@@ -58,7 +74,7 @@ export function copyFileSync(src, dst) {
   const n = find(src);
   if (!n || n.dir) throw err('ENOENT', 'no such file', src);
   const [dir, name] = parentOf(dst, false);
-  dir.kids.set(name, { dir: false, data: n.data, blob: n.blob }); // same bytes or same File: nothing is duplicated
+  dir.kids.set(name, { dir: false, data: n.data, blob: n.blob, ref: n.ref }); // same bytes, same File or same place in the arena: nothing is duplicated
 }
 export function rmSync(p, opt) {
   const parts = split(p); if (!parts.length) { tree = root(); return; }
@@ -91,12 +107,63 @@ export const __vfs = {
   walk(p) {
     const out = []; const base = find(p);
     if (!base?.dir) return out;
-    const go = (n, rel) => { for (const name of [...n.kids.keys()].sort()) { const k = n.kids.get(name); const r = rel ? `${rel}/${name}` : name; if (k.dir) go(k, r); else out.push({ path: r, size: size(k), data: k.data, blob: k.blob }); } };
+    const go = (n, rel) => { for (const name of [...n.kids.keys()].sort()) { const k = n.kids.get(name); const r = rel ? `${rel}/${name}` : name; if (k.dir) go(k, r); else out.push({ path: r, size: size(k), data: k.data, blob: k.blob ?? (k.ref?.arena.file ? k.ref.arena.file.slice(k.ref.off, k.ref.off + k.ref.length) : null) }); } };
     go(base, '');
     return out;
   },
+  /** Starts a new arena (an OPFS file) for the attachments of the coming run. Resolves false if the browser cannot do it: nothing changes then. */
+  async arenaOpen() {
+    await this.arenaDrop();
+    const dir = await opfsRoot(); if (!dir) return false;
+    let name = null;
+    try {
+      name = `${ARENA}${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const fileHandle = await dir.getFileHandle(name, { create: true });
+      if (typeof fileHandle.createSyncAccessHandle !== 'function') throw new Error('no sync access handle');
+      const handle = await fileHandle.createSyncAccessHandle();
+      handle.truncate(0);
+      arena = { name, dir, fileHandle, handle, size: 0, file: null };
+      // While this tab lives it holds a lock under the file's name: another tab (or a later visit) can tell a leftover file from one in use.
+      globalThis.navigator?.locks?.request?.(name, () => new Promise(() => {}))?.catch?.(() => {});
+      return true;
+    } catch { arena = null; if (name) await dir.removeEntry(name).catch(() => {}); return false; }
+  },
+  /** Moves the encrypted bytes of one attachment into the arena. Returns a stand-in for writeFileSync, or null (no arena, disk full): keep the bytes. */
+  stash(bytes) {
+    if (!arena?.handle) return null;
+    try {
+      const at = arena.size, n = arena.handle.write(bytes, { at });
+      if (n !== bytes.length) { arena.handle.truncate(at); return null; }
+      arena.size = at + n;
+      return new ArenaRef(arena, at, n);
+    } catch { return null; }
+  },
+  /** The run is over: finish the file so that slices of it can be read later (to save the result). */
+  async arenaClose() {
+    const a = arena; if (!a?.handle) return;
+    try { a.handle.flush(); a.handle.close(); a.handle = null; a.file = await a.fileHandle.getFile(); } catch { a.handle = null; }
+  },
+  /** Deletes the arena file. */
+  async arenaDrop() {
+    const a = arena; arena = null; if (!a) return;
+    try { a.handle?.close(); } catch { /* already closed */ }
+    try { await a.dir.removeEntry(a.name); } catch { /* the browser deletes it with the site data in the end */ }
+  },
+  /** Deletes arenas that no live tab holds (left behind by a tab that was closed or killed). */
+  async arenaSweep() {
+    const dir = await opfsRoot(); if (!dir || !globalThis.navigator?.locks?.request) return 0;
+    let gone = 0;
+    try {
+      const names = []; for await (const name of dir.keys()) if (name.startsWith(ARENA)) names.push(name);
+      for (const name of names) {
+        if (arena?.name === name) continue;
+        await navigator.locks.request(name, { ifAvailable: true }, async (lock) => { if (lock) { try { await dir.removeEntry(name); gone++; } catch { /* in use */ } } });
+      }
+    } catch { /* not supported here */ }
+    return gone;
+  },
   /** Forget everything (also overwrites the byte arrays that held the user's data). */
-  wipe() { const zero = (n) => { if (n.dir) n.kids.forEach(zero); else n.data?.fill?.(0); }; zero(tree); tree = root(); fds.clear(); },
+  wipe() { const zero = (n) => { if (n.dir) n.kids.forEach(zero); else n.data?.fill?.(0); }; zero(tree); tree = root(); fds.clear(); this.arenaDrop(); },
 };
 
 export default { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFileSync, rmSync, mkdtempSync, chmodSync, accessSync, constants, openSync, readSync, fstatSync, closeSync, writeSync, fsyncSync };

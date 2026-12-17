@@ -19,7 +19,7 @@ import { contactBody, isVcardFile } from './bodies.js';
 import { parseVcard } from './vcard.js';
 import { textBody } from './format.js';
 
-const sha256 = (...b) => crypto.createHash('sha256').update(Buffer.concat(b)).digest();
+const sha256 = (...b) => { const h = crypto.createHash('sha256'); for (const x of b) h.update(x); return h.digest(); }; // no joined copy of a big file
 
 /** Size classes for padding: 1.05^n, at least 541 bytes. */
 export function paddedSize(n) {
@@ -34,10 +34,14 @@ export function encryptBlob(plain) {
   plain.copy(padded);
   const iv = crypto.randomBytes(16);
   const c = crypto.createCipheriv('aes-256-cbc', localKey.subarray(0, 32), iv);
-  const body = Buffer.concat([iv, c.update(padded), c.final()]);
-  const mac = crypto.createHmac('sha256', localKey.subarray(32)).update(body).digest();
+  const first = c.update(padded), last = c.final();
+  // IV || ciphertext || MAC, put together once (a big file is not copied again and again)
+  const blob = Buffer.allocUnsafe(16 + first.length + last.length + 32);
+  iv.copy(blob, 0); first.copy(blob, 16); last.copy(blob, 16 + first.length);
+  const bodyEnd = 16 + first.length + last.length;
+  crypto.createHmac('sha256', localKey.subarray(32)).update(blob.subarray(0, bodyEnd)).digest().copy(blob, bodyEnd);
   const name = sha256(plainHash, localKey).toString('hex');
-  return { name, blob: Buffer.concat([body, mac]), localKey, plainHash };
+  return { name, blob, localKey, plainHash };
 }
 
 export function decryptBlob(blob, localKey, size) {
@@ -145,7 +149,8 @@ function shred(file) {
 /**
  * Turns exported attachments into backup message bodies and collects the blobs.
  * @param {object|string} exportDir the chat export (ZIP or folder, see zipfs.js); attachments are read from it in place
- * @param {{stickers?: string, convertVoice?: boolean, scratchDir?: string|null}} opts
+ * @param {{stickers?: string, convertVoice?: boolean, scratchDir?: string|null, stash?: ((bytes: Buffer) => object|null)|null}} opts
+ *        `stash` may take the encrypted bytes of an attachment and return a stand-in that writeFileSync accepts (or null to keep the bytes)
  */
 /** Contact cards of a .vcf file, or null if it is not one / cannot be read. */
 function readCards(fsx, name) {
@@ -155,7 +160,7 @@ function readCards(fsx, name) {
   return cards.length ? cards : null;
 }
 
-export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null } = {}) {
+export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null, stash = null } = {}) {
   const fsx = openExport(exportDir);
   const blobs = []; // { name, blob }
   const warnings = [];
@@ -184,7 +189,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       warnedVoice = true; warnings.push('Voice messages are not converted to AAC - they stay Ogg/Opus and may not play on iOS.');
     }
     const { name, blob, localKey, plainHash } = encryptBlob(plain);
-    blobs.push({ name, blob });
+    blobs.push({ name, blob: stash?.(blob) ?? blob }); // the browser version moves the bytes out of memory at once (see web/shims/fs.js)
     const locator = cat(
       enc.bytes(1, crypto.randomBytes(64)),
       enc.uint(3, plain.length, true),

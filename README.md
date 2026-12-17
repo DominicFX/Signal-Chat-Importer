@@ -27,12 +27,19 @@ straight into a folder). It is the same program as the desktop version, running 
 (no cookies, no local storage), and closing the tab - or the lock button / idle timeout - erases everything. The only thing kept across a reload
 is a short **debug log** (see below), in the tab's `sessionStorage`, which is gone when the tab is closed.
 
-**Something fails? Open `/debug/`** (for example `https://signal.dominicmoritz.com/debug/`): it is the same program, with a **debug report**
+**Something fails? Open `/importer/debug/`** (for example `https://signal.dominicmoritz.com/importer/debug/`): it is the same program, with a **debug report**
 always visible (on the normal page it appears as soon as something fails). It lists the steps of the run with timings, every error with
 its stack trace, and the browser's limits (memory, storage, features). If the tab was closed by the browser (for example for lack of
 memory) the report after the reload says that the previous load ended without leaving the page. File names, chat names and phone numbers
 are replaced; the report holds **no message text, no recovery key and no file content**. *Copy report* copies it for a bug report; nothing
 is sent anywhere. The report is kept as at most 200 lines in the tab's `sessionStorage` until the tab is closed; *Clear log* removes it.
+
+**The debug page also has tools** (they are not on the normal page): take **chats out** of the new backup (the chat, its messages and the
+media files only those messages used are left out of the result) and protect the result with a **new recovery key**. A fresh random key is
+suggested (64 characters a-z/0-9, from the browser's secure random numbers) with a *Copy* button and *Another suggestion*; it opens only
+the new backup, never your real one, and it is neither stored nor sent. Together with *add chats* (step 2) this makes a trimmed copy you
+can hand on for analysis together with its new key. The contact entries of removed chats stay in the backup (names and numbers; other
+chats, groups and calls may refer to them) - remove them from your Signal account first if that matters. The original backup is never changed.
 
 The copy at [https://signal.dominicmoritz.com](https://signal.dominicmoritz.com) is built from this repository (more Signal tools are planned there); the SHA-256 of every file it serves is
 published at [https://signal.dominicmoritz.com/BUILD-HASHES.txt](https://signal.dominicmoritz.com/BUILD-HASHES.txt) so you can compare it with your own build (the files under `/importer/` must match; the site's start page is not part of this repository). The browser version consists of static files only (no server code). Build it with `npm ci && npm run build:web` (output in `dist-web/`) and serve
@@ -48,13 +55,20 @@ What is different from the desktop version:
   desktop version for chats with voice messages.
 - The old media of your backup are only referenced (not loaded) and are copied into the ZIP when you save. A chosen or dropped export
   **ZIP** is read in place (not copied into memory); an export **folder**, the database file and the result are held in memory.
-- **Memory is the limit.** Measured in Chromium with an invented 400 MB export (one big video): adding the ZIP costs almost nothing, but
-  importing and saving peaked at about **2.9 GB** (roughly six times the size of the new media, because the file is read, encrypted,
-  verified and then put into the ZIP). A browser tab that runs out of memory reloads by itself and everything entered is gone; the page
-  warns when an export is larger than 250 MB. Exports of several hundred MB (and phones) are therefore **not suitable**: use the desktop
-  version. A single file in the result must be smaller than 4 GiB (ZIP limit). Writing to the browser's file storage instead of memory
-  would lift this; it is not built yet.
-- No working folder / encrypted spool setting (nothing is written to disk until you save).
+- **Memory is the limit, but less so since 0.7.0.** The new (already encrypted) media are written to a temporary file in the browser's own
+  file storage (OPFS) while they are made, and the result is composed from slices of that file when you save, instead of keeping
+  everything in memory. Measured in Chromium with an invented 419 MB export of 80 photos (whole browser, including the 419 MB of the
+  export itself, which is held in memory): peak **1006 MB, down from 1371 MB** in 0.6.9; the part the import adds on top of the export went
+  from about 880 MB to about 510 MB. Not removed: a single huge file (a long video) is still read, encrypted and checked in memory
+  (roughly four to five times its size at the peak), and the export you drop in stays in memory. The old figure of 2.9 GB was measured
+  with one big video. **iPhone/Safari could not be tested here**; a tab that runs out of memory reloads by itself and everything
+  entered is gone. The page warns when an export is larger than 250 MB. Where the browser has no OPFS (or it fails, for example the disk
+  is full) the media stay in memory as before. A single file in the result must be smaller than 4 GiB (ZIP limit).
+- **Save in parts.** Next to the ZIP button you can choose to get the result as several ZIPs of about 500 MB, 1 GB or 2 GB (default
+  1 GB; "one ZIP" is possible). Unzip all parts into the same folder; the Signal backup folder is in part 1. This keeps a single download
+  small, which matters most on phones.
+- No encrypted working folder setting (the temporary file in the browser's storage holds only media that are already encrypted with
+  the backup's own file keys; it is deleted when the run ends, and a leftover from a closed tab is deleted at the next visit).
 - **Trust:** you have to trust whoever serves the page, because a site could serve changed code. Mitigations: the source is open,
   `BUILD-HASHES.txt` lists the SHA-256 of every served file (compare it with your own `npm run build:web`), and you can build and
   open it locally. For the most sensitive data, use the desktop version offline.

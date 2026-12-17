@@ -42,7 +42,7 @@ test('every button, label and message that the page uses has a text (keys used i
 });
 
 test('error codes: the common ones are translated; the rare ones fall back to the English text', () => {
-  const rare = ['exportDamaged', 'exportRemoved', 'exportNotFound', 'groupNotFound', 'pickerUnavailable', 'notFound', 'noExportFound', 'chatMissing', 'groupForOneToOne', 'oneToOneForGroup', 'noMembers'];
+  const rare = ['exportDamaged', 'exportRemoved', 'exportNotFound', 'groupNotFound', 'pickerUnavailable', 'notFound', 'noExportFound', 'chatMissing', 'groupForOneToOne', 'oneToOneForGroup', 'noMembers', 'removeChatMissing', 'removeTargetUsed'];
   for (const code of ERROR_CODES) if (!rare.includes(code)) assert.ok(T.en['err.' + code], `err.${code} is not translated`);
   assert.equal(new UserError('keyInvalid').code, 'keyInvalid');
   assert.match(new UserError('numberExists', { digits: '49', name: 'Anna' }).message, /\+49.*Anna/);

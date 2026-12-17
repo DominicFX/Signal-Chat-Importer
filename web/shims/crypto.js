@@ -46,7 +46,7 @@ export function pbkdf2Sync(password, salt, iterations, keylen, digest) {
 class Stream {
   constructor(run) { this.run = run; this.parts = []; }
   update(d, enc) { this.parts.push(toBytes(d, enc)); return Buffer.alloc(0); }
-  final() { return wrap(this.run(Buffer.concat(this.parts))); }
+  final() { return wrap(this.run(this.parts.length === 1 ? this.parts[0] : Buffer.concat(this.parts))); } // one piece: no joined copy of a big file
 }
 
 function make(alg, key, iv, decrypt) {

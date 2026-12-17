@@ -6,7 +6,7 @@
 // session is locked or the idle time is over; then the virtual file system is overwritten and forgotten.
 import { createApi } from '../src/api.js';
 import { __vfs, rmSync, mkdirSync } from 'node:fs';
-import { zipBlob, writeToDirectory } from './zipwriter.js';
+import { zipParts, writeToDirectory } from './zipwriter.js';
 
 const BACKUP = '/backup', EXPORTS = '/exports', OUT = '/out';
 
@@ -15,6 +15,7 @@ const api = createApi({
   light: true,                         // Signal's own validator is native code; every new attachment is verified instead
   maxUploadBytes: 3 * 1024 ** 3,
   idleMinutes: 15,
+  stash: (bytes) => __vfs.stash(bytes),   // new attachments go to the browser's disk (OPFS) at once, where there is one
   onLock: () => { __vfs.wipe(); post({ event: 'locked' }); },
   log: (text) => post({ event: 'log', text, heap: self.performance?.memory?.usedJSHeapSize }), // stages for the debug report (counts only)
 });
@@ -55,8 +56,13 @@ let exportNo = 0;
 const ops = {
   /** Calls one API route and returns its JSON text (so BigInt values survive). */
   async api({ path, body }) {
-    if (path === '/api/import') { rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true }); } // a second run starts from a clean result
+    const importing = path === '/api/import';
+    if (importing) {
+      rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true }); // a second run starts from a clean result
+      post({ event: 'log', text: `storage: ${(await __vfs.arenaOpen()) ? 'new attachments go to the browser\'s disk (OPFS)' : 'no OPFS here, new attachments stay in memory'}` });
+    }
     try { return json(await api.call(path, body)); } catch (e) { throw Object.assign(new Error(e.message), { payload: errorOf(e) }); }
+    finally { if (importing) await __vfs.arenaClose(); }
   },
 
   /** Stores a chosen ZIP in memory (like an upload in the desktop version) and returns its handle. */
@@ -82,11 +88,12 @@ const ops = {
     return { path: `${base}/${root}` };
   },
 
-  /** The finished backup as a ZIP Blob (stored, not compressed: the content is encrypted already). */
-  async zip() {
+  /** The finished backup as ZIP Blobs (stored, not compressed: the content is encrypted already); several if `partBytes` asks for parts. */
+  async zip({ partBytes = 0 } = {}) {
     const files = __vfs.walk(`${OUT}/SignalBackups`);
     if (!files.length) throw new Error('There is nothing to save yet.');
-    return zipBlob(files, { prefix: 'SignalBackups/', onProgress: (done, total) => post({ event: 'progress', done, total }) });
+    if (files.some((f) => !f.data && !f.blob)) throw new Error('Part of the result is not readable any more. Run the import again.');
+    return zipParts(files, { partBytes, prefix: 'SignalBackups/', onProgress: (done, total) => post({ event: 'progress', done, total }) });
   },
 
   /** Writes the finished backup into a folder chosen with the browser's folder picker (Chrome, Edge). */
@@ -100,6 +107,8 @@ const ops = {
   async lock() { api.lock('manual'); return {}; },
   async wipe() { api.destroy(); __vfs.wipe(); return {}; },
 };
+
+__vfs.arenaSweep().catch(() => {}); // leftovers of tabs that were closed or killed
 
 self.onmessage = async ({ data }) => {
   const { id, op, ...args } = data;

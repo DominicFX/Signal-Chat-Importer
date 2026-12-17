@@ -59,6 +59,29 @@ export async function zipBlob(files, { prefix = '', onProgress } = {}) {
   return new Blob(parts, { type: 'application/zip' });
 }
 
+/**
+ * The same backup as several ZIP files of about `partBytes` each (all of them are unzipped into one folder). The small snapshot files
+ * (main, metadata, files) go into the first part; a file bigger than a part gets a part of its own. `partBytes` 0 = one ZIP.
+ * @returns {Promise<Blob[]>}
+ */
+export async function zipParts(files, { partBytes = 0, prefix = '', onProgress } = {}) {
+  const total = files.reduce((a, f) => a + f.size, 0);
+  if (!partBytes || total <= partBytes) return [await zipBlob(files, { prefix, onProgress })];
+  const head = files.filter((f) => f.path.startsWith('signal-backup-')), rest = files.filter((f) => !f.path.startsWith('signal-backup-'));
+  const groups = [[]]; let used = 0;
+  for (const f of [...head, ...rest]) {
+    if (used > 0 && used + f.size > partBytes) { groups.push([]); used = 0; }
+    groups.at(-1).push(f); used += f.size;
+  }
+  const blobs = []; let before = 0;
+  for (const g of groups) {
+    const base = before;
+    blobs.push(await zipBlob(g, { prefix, onProgress: onProgress && ((d) => onProgress(base + d, total)) }));
+    before += g.reduce((a, f) => a + f.size, 0);
+  }
+  return blobs;
+}
+
 /** Writes the files below `prefix` into a folder the user chose (File System Access API: Chrome, Edge). */
 export async function writeToDirectory(dirHandle, files, { prefix = '', onProgress } = {}) {
   const cache = new Map([['', dirHandle]]);

@@ -64,7 +64,7 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  * @param {string} o.snapshotDir  newest snapshot of the original backup
  * @param {string} o.key          recovery key as shown in Signal
  * @param {{k: object, frames: Buffer[]}} [o.session]  already-read backup (skips reading it again)
- * @param {object[]} o.jobs       { label, exportDir, source, me?, timeZone?, stickers?, loaded?,
+ * @param {object[]} o.jobs       { label, exportDir, source, me?, timeZone?, stickers?, content? (kinds to leave out, see content.js), loaded?,
  *                                  target: {mode:'existing', chatId} | {mode:'new', name, phone} }
  * @param {{from: bigint, into: bigint}[]} [o.merges]  one-to-one chats to merge after the imports: the messages of `from` move into `into`
  * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
@@ -125,7 +125,7 @@ export async function runJobs(o) {
         if (!members.length) throw new UserError('noMembers');
         target.group = { members: members.map((m) => m.id), authors };
       }
-      const { frames: added, stats } = buildFrames(working, target, loaded.messages, media.body);
+      const { frames: added, stats } = buildFrames(working, target, loaded.messages, media.body, { content: job.content });
       working.push(...added);
       blobs.push(...media.blobs);
       warnings.push(...loaded.warnings, ...media.warnings);
@@ -176,7 +176,7 @@ export async function runJobs(o) {
 export async function importChat(o) {
   const r = await runJobs({
     snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir, convertVoice: o.convertVoice, scratchDir: o.scratchDir,
-    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
+    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, content: o.content, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
   });
   if (r.results[0].error) throw new Error(r.results[0].error);
   return { source: o.source.id, stats: r.results[0].stats, validation: r.validation, verification: r.verification, warnings: r.warnings, outSnapshot: r.outSnapshot, linkedMedia: r.linkedMedia, newMedia: r.newMedia };

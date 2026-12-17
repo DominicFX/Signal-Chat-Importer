@@ -117,6 +117,18 @@ Before anything is written, each card shows a **preview**: how many messages are
 **duplicates** that already exist in the Signal chat (same sender, same second, same text/kind) and will be skipped.
 Importing the same export twice, or overlapping exports, therefore does not create doubled messages.
 
+**What to import, and importing step by step.** Step 3 has a *What to import* box: text (messages, polls, deleted-message notes), calls,
+photos, videos, voice messages and audio, stickers, files and contact cards. A kind that is unticked is left out completely (no
+placeholder) and its files are **not even read**, which keeps the memory small: in the browser version, importing only the text of an invented
+400 MB export peaked at about 495 MB instead of about 2.9 GB. Run the import again later on the new backup with more kinds ticked: what is
+already in the chat is recognized (same sender, same second, same kind) and skipped, so nothing is doubled; tested for text first and
+photos, videos and voice messages in a second run. The kind of a file is guessed from the source's flags and the file name, not from its content.
+The command line has `--skip=video,audio` for the same. Two exports of the same chat (an older and a newer one, overlapping) can be imported
+into the same Signal chat in one run or in two runs, in any order: the messages missing in one are added and the overlap is not doubled
+(tested). For this both exports need the same "who am I" and time zone, and a message must be identical (a message that was edited
+in between counts as a different one). An export "without media" names the file kind instead of attaching it ("Bild weggelassen"); such
+placeholder lines are skipped with a warning (the exact phrases are from memory and **unverified** - samples welcome).
+
 **Merging duplicate chats.** If one person ends up with two chats (for example one you imported as "name + number" and
 the one Signal created when the person wrote to you), open the optional *Merge duplicate chats* card. It lists pairs it
 found by the same phone number or the same name (the chat whose contact has a Signal account is proposed as the one to

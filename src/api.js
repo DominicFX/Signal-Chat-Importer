@@ -13,6 +13,7 @@ import { suggestTarget, suggestGroup, suggestMembers, suggestMerges } from './ma
 import { SOURCES } from './sources/index.js';
 import { UserError, checkTimeZone } from './errors.js';
 import { safeFileName } from './text.js';
+import { cleanContent } from './content.js';
 
 const rmrf = (p) => fs.rmSync(p, { recursive: true, force: true });
 const readPrefs = (p) => { try { return p ? JSON.parse(fs.readFileSync(p, 'utf8')) : {}; } catch { return {}; } };
@@ -128,7 +129,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     unlocked(e);
     const me = j.me || e.info.me || null;
     return {
-      label: e.info.title, exportDir: e.prep.dir, source: e.prep.source, me, timeZone: j.tz || undefined, stickers: j.stickers || undefined,
+      label: e.info.title, exportDir: e.prep.dir, source: e.prep.source, me, timeZone: j.tz || undefined, stickers: j.stickers || undefined, content: cleanContent(j.content),
       loaded: loadFor(e, me, j.tz), target: j.target.mode === 'existing' ? { mode: 'existing', chatId: BigInt(j.target.chatId), mapping: j.target.mapping } : j.target,
     };
   });

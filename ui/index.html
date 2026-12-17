@@ -70,6 +70,8 @@
   details { margin-top:10px; } summary { cursor:pointer; color:var(--mute); font-size:13px; }
   /* Secrets (recovery key, export passwords) are text fields drawn as dots: a password field makes the browser offer to save the key in its password manager (iOS did) */
   .secret:not(.shown) { -webkit-text-security:disc; text-security:disc; }
+  .kinds { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:2px 14px; margin:6px 0; }
+  .kinds .check { display:flex; gap:8px; align-items:center; font-weight:400; margin:3px 0; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; } @media (max-width:560px) { .grid2 { grid-template-columns:1fr; } }
   /* Phones: the buttons move below the title (they used to squeeze it into a narrow column and run off the screen), long words and file names wrap */
   @media (max-width:640px) {
@@ -183,6 +185,18 @@
 
   <section class="card off" id="c3">
     <h2><span class="num">3</span> <span data-i18n="step3.title"></span></h2>
+    <details id="contentBox" open><summary data-i18n="filter.title"></summary>
+      <div class="kinds">
+        <label class="check"><input type="checkbox" id="ct-text" checked><span data-i18n="filter.text"></span></label>
+        <label class="check"><input type="checkbox" id="ct-calls" checked><span data-i18n="filter.calls"></span></label>
+        <label class="check"><input type="checkbox" id="ct-image" checked><span data-i18n="filter.image"></span></label>
+        <label class="check"><input type="checkbox" id="ct-video" checked><span data-i18n="filter.video"></span></label>
+        <label class="check"><input type="checkbox" id="ct-audio" checked><span data-i18n="filter.audio"></span></label>
+        <label class="check"><input type="checkbox" id="ct-sticker" checked><span data-i18n="filter.sticker"></span></label>
+        <label class="check"><input type="checkbox" id="ct-file" checked><span data-i18n="filter.file"></span></label>
+      </div>
+      <p class="small" data-i18n="filter.note"></p>
+    </details>
     <label for="opath" data-i18n="step3.out"></label>
     <div class="row"><input type="text" id="opath" dir="ltr" placeholder="/path/to/new-folder" spellcheck="false"><button id="oBrowse" hidden data-i18n="browse"></button></div>
     <div id="sum" class="small" style="margin-top:8px"></div>
@@ -619,8 +633,12 @@ $('mgAdd').onclick = () => {
 };
 
 // ---------- preview (what would be imported, what is a duplicate) ----------
+/** Kinds of content that are switched off in step 3, as { image: false, ... } (kinds that stay on are not listed). */
+const CONTENT = ['text', 'calls', 'image', 'video', 'audio', 'sticker', 'file'];
+const contentOf = () => Object.fromEntries(CONTENT.filter((k) => !$('ct-' + k).checked).map((k) => [k, false]));
+for (const k of CONTENT) $('ct-' + k).onchange = () => schedulePlan();
 const jobsOf = () => S.items.filter((i) => i.include && !i.needsPassword).map((i) => ({
-  id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, isGroup: !!i.isGroup,
+  id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, content: contentOf(), isGroup: !!i.isGroup,
   unmapped: i.isGroup ? partnersOf(i).filter((n) => !i.mapping[n]) : [],
   target: i.mode === 'existing' ? { mode: 'existing', chatId: i.chatId, mapping: i.isGroup ? i.mapping : undefined } : { mode: 'new', name: i.name, phone: i.phone },
 }));
@@ -651,6 +669,7 @@ function updatePreview() {
     const st = res.stats, n = addedCount(st); newTotal += n;
     const parts = [n ? h('span', {}, h('b', {}, t('pv.new', { n })), ` (${describeStats(st)})`) : h('b', {}, t('pv.nothing'))];
     if (st.skippedExisting) parts.push(' · ' + t('pv.dups', { n: st.skippedExisting }));
+    if (st.skippedFiltered) parts.push(' · ' + t('pv.filtered', { n: st.skippedFiltered }));
     if (st.pollAsText) parts.push(' · ' + t('pv.pollText', { n: st.pollAsText }));
     if (res.createdChat) parts.push(' · ' + t('pv.newChatFor', { phone: res.createdChat.phone }));
     if (res.mergedIntoNewChat) parts.push(' · ' + t('pv.merged'));

@@ -13,6 +13,10 @@ import { openExport } from '../zipfs.js';
 const INVISIBLE = /[\u0000\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const HEADER = /^\[(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4}), (\d{1,2}):(\d{2})(?::(\d{2}))?\] ([\s\S]*)$/;
 
+// What an export "without media" writes instead of a file ("image omitted", "Bild weggelassen", "<Medien ausgeschlossen>").
+// These strings are from memory and **not verified** against real exports; the line is only skipped when it is nothing but this phrase.
+const OMITTED_MEDIA = /^<?(?:bild|video|audio|sticker|gif|dokument|kontaktkarte|medien|image|document|contact card|media)\s+(?:weggelassen|ausgeschlossen|omitted)>?$/i;
+
 export const LOCALES = {
   de: {
     verified: true,
@@ -148,6 +152,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
   }
 
   const warnings = [];
+  let omittedMedia = 0;
   if (!raw.length) throw new UserError('noMessages');
   if (!L.verified) warnings.push(`The "${localeId}" export language is untested - please check the result carefully.`);
 
@@ -175,6 +180,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     if (wasEdited) content = content.replace(L.edited, '');
     const msg = { ts, sender, kind: 'text', text: content, ...(wasEdited ? { edited: true } : {}) };
     if (content.trim() === '') { msg.kind = 'empty'; warnings.push(`Skipped an empty message from "${sender}" (content not included in the export?).`); }
+    else if (OMITTED_MEDIA.test(content.trim())) { msg.kind = 'empty'; omittedMedia++; } // an export "without media" names the file kind instead of attaching it
 
     const att = L.attachment.exec(content);
     const call = L.call.exec(content.trim());
@@ -243,6 +249,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     if (msg.ts <= last) msg.ts = last + 1;
     last = msg.ts;
   }
+  if (omittedMedia) warnings.push(`Skipped ${omittedMedia} placeholder line(s) of media that the export left out ("image omitted" and the like). Import an export with media to add them.`);
   return { messages, senders, me: detectedMe, warnings, isGroup: groupName !== null || undefined, groupName };
 }
 

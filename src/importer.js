@@ -7,6 +7,7 @@ import { UserError } from './errors.js';
 import { pollBody, pollFitsSignal } from './bodies.js';
 import { textBody, plainText } from './format.js';
 import { asciiDigits, stripBidi } from './text.js';
+import { isLeftOut } from './content.js';
 
 const CALL_TYPE = { audio: 1n, video: 2n };
 const CALL_DIRECTION = { incoming: 1n, outgoing: 2n };
@@ -120,18 +121,19 @@ function chatItem({ chatId, authorId, dateSent, direction, recipients, body }) {
  * @param {object[]} messages  normalized messages (see src/sources/README.md)
  * @param {(msg: object) => (Buffer|null)} attachmentBody  optional: builds the message body for attachments
  */
-export function buildFrames(frames, target, messages, attachmentBody = null) {
+export function buildFrames(frames, target, messages, attachmentBody = null, { content = null } = {}) {
   const { chatId, selfId, contactId, group } = target;
   const seen = existingKeys(frames, chatId);
   const out = [];
   // Times that real messages of this list use: extra contact cards must not land on one of them.
   const taken = new Set(messages.map((x) => x.ts));
-  const stats = { text: 0, attachment: 0, contact: 0, poll: 0, call: 0, deleted: 0, pollAsText: 0, skippedExisting: 0, skippedOther: 0 };
+  const stats = { text: 0, attachment: 0, contact: 0, poll: 0, call: 0, deleted: 0, pollAsText: 0, skippedExisting: 0, skippedOther: 0, skippedFiltered: 0 };
 
   for (const raw of messages) {
     if (raw.kind === 'system' || raw.kind === 'empty') { stats.skippedOther++; continue; }
     // Calls in a group are group calls, which this tool does not create: keep the line as text.
     const m = group && raw.kind === 'call' ? { ...raw, kind: 'text' } : raw;
+    if (isLeftOut(content, m)) { stats.skippedFiltered++; continue; } // not written and, above all, not read: its file stays unloaded
     // A poll becomes a native Signal poll if it fits (2-10 options, no votes), otherwise it stays readable text.
     const nativePoll = m.kind === 'poll' && pollFitsSignal(m.poll);
     const kind = m.kind === 'poll' && !nativePoll ? 'text' : m.kind;

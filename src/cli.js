@@ -7,6 +7,7 @@ import path from 'node:path';
 import { findSnapshots } from './zip.js';
 import { inspectBackup, importChat, prepareExport } from './pipeline.js';
 import { SOURCES } from './sources/index.js';
+import { CONTENT_KINDS } from './content.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const opt = Object.fromEntries(rest.filter((a) => a.startsWith('--')).map((a) => { const [k, ...v] = a.slice(2).split('='); return [k, v.join('=') || true]; }));
@@ -14,9 +15,10 @@ const usage = `Usage:
   node src/cli.js list   --backup=<folder>
   node src/cli.js import --backup=<folder> --export=<export.zip|folder> --chat=<chat id> --out=<output folder>
                          [--source=auto|${SOURCES.map((s) => s.id).join('|')}] [--me="Name"] [--tz=Europe/Berlin] [--stickers=sticker|image]
-                         [--no-voice] [--work-dir=<folder>]
+                         [--no-voice] [--work-dir=<folder>] [--skip=<kinds>]
 The recovery key is asked for (not echoed). Instead: SIGNAL_KEY=... in the environment, or --key-file=<file>.
 A password-protected Telegram export asks for its password the same way (EXPORT_PASSWORD=... or --export-password-file=<file>).
+--skip          leave out kinds of content, e.g. --skip=video,audio (text, calls, image, video, audio, sticker, file); import them in a later run
 --no-voice      keep voice messages as Ogg/Opus: then no plain working file is written at all
 --work-dir      folder for the short-lived working file of the voice conversion (default: RAM disk if there is one, else the system temp folder)`;
 
@@ -78,7 +80,15 @@ async function main() {
         }
       }
     }
+    const content = {};
+    if (opt.skip !== undefined) {
+      for (const k of String(opt.skip === true ? '' : opt.skip).split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (!CONTENT_KINDS.includes(k)) throw new Error(`--skip: unknown kind "${k}" (use: ${CONTENT_KINDS.join(', ')})`);
+        content[k] = false;
+      }
+    }
     const r = await importChat({
+      content,
       snapshotDir: snap, key, exportDir: prep.dir, source: prep.source, outDir: path.resolve(opt.out), chatId: BigInt(opt.chat),
       me: opt.me === true ? undefined : opt.me, timeZone: opt.tz === true ? undefined : opt.tz, stickers: opt.stickers === true ? undefined : opt.stickers,
       password, convertVoice: !opt['no-voice'], scratchDir: opt['work-dir'] === undefined || opt['work-dir'] === true ? null : path.resolve(String(opt['work-dir'])),

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.4
+
+New: *What to import*
+- Step 3 lets you leave out kinds of content (text, calls, photos, videos, voice messages and audio, stickers, files and contact cards) and
+  import them in a later run. Left-out files are not read at all: importing only the text of an invented 400 MB export in the browser
+  peaked at about 495 MB instead of about 2.9 GB. Command line: `--skip=video,audio`.
+- Checked with tests: text first and the media in a second run give each message exactly once; an older and a newer export of the same chat
+  can be imported (together or one after the other, in any order) without doubling the overlap.
+- Placeholder lines of an export "without media" ("Bild weggelassen", "<Medien ausgeschlossen>", "image omitted") are skipped with one
+  warning instead of becoming text messages. The phrases are from memory and **not verified** against real exports.
+
 ## 0.6.3
 
 Fixes (browser version)

@@ -234,6 +234,12 @@ test('browser version: a chosen or dropped export ZIP is read in place and impor
       await card.locator('.grid2 input[dir=ltr]').fill(n ? '+15555550102' : '+15555550101');
       await page.waitForTimeout(100);
     }
+    // "What to import": without photos each card leaves one message out, and the photo is not read
+    await page.uncheck('#ct-image');
+    await page.waitForFunction(() => [...document.querySelectorAll('.preview')].every((p) => /left out by your choice/.test(p.textContent)), null, { timeout: 60_000 });
+    assert.equal(await page.locator('.preview').first().innerText().then((x) => /1 left out/.test(x)), true);
+    await page.check('#ct-image');
+    await page.waitForFunction(() => [...document.querySelectorAll('.preview')].every((p) => !/left out by your choice/.test(p.textContent) && /new/i.test(p.textContent)), null, { timeout: 60_000 });
     await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
     await page.click('#go'); await page.waitForSelector('#gMsg .msg', { timeout: 120_000 });
     assert.match(await page.locator('#gMsg .msg.ok').innerText(), /added 3[\s\S]*added 3/, 'both ZIPs imported with their photo');

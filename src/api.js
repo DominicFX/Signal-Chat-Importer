@@ -139,6 +139,14 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     };
   });
 
+  /** toJobs, and on the debug page the time it took: it reads the chat files of the exports that were not read with these settings yet. */
+  const timedJobs = (jobs, debug) => {
+    const t0 = globalThis.performance?.now?.() ?? Date.now();
+    const r = toJobs(jobs ?? []);
+    if (debug) note(`debug: reading the chat files for ${r.length} export(s) took ${Math.round((globalThis.performance?.now?.() ?? Date.now()) - t0)} ms`);
+    return r;
+  };
+
   const toMerges = (merges) => (merges ?? []).map((m) => {
     if (!/^\d+$/.test(String(m?.from)) || !/^\d+$/.test(String(m?.into))) throw new UserError('mergeChatMissing');
     return { from: BigInt(m.from), into: BigInt(m.into) };
@@ -245,12 +253,12 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/status'() { return { open: !!session, locked: lockedWhy, idleMinutes: privacy.idleMinutes }; },
     async '/api/plan'({ jobs, merges, removals, rekey, debug }) {
       if (!session) throw new UserError('openBackupFirst');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: null, log: note, debug: debugOf(debug) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: timedJobs(jobs, debug), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: null, log: note, debug: debugOf(debug) });
     },
     async '/api/import'({ jobs, merges, removals, rekey, outPath, debug }) {
       if (!session) throw new UserError('openBackupFirst');
       if (!outPath) throw new UserError('needOutputFolder');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, debug: debugOf(debug), stash, stashStream, voiceConverter, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: timedJobs(jobs, debug), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, debug: debugOf(debug), stash, stashStream, voiceConverter, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
     },
   };
 

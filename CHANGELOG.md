@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.4
+
+Measured with the real report of the same chat (826 MB ZIP, 1.4 GB result): **0.13.3 took the import from 61.9 s to 44.5 s** (voice messages 28.5 s to 16.1 s with three at a time, 576 times real time instead of 326; the import no longer searches for HD twins again, 3.9 s; the preview's search read 112 MB instead of 661 MB). What is left of the 44.5 s: building and copying the media 19.1 s (43 %), voice messages 16.1 s (36 %), verification 8.5 s (19 %). This version adds the numbers for the next step and one more check for the doubles.
+
+- **Debug report: where a big file's time goes.** The 330 MB video took 10.6 s (31 MB/s, small files go at about 90 MB/s), of which encrypting and writing was only 3.0 s. The line for every big file now also says the time of reading from the ZIP, of the ZIP's own checksum, and of unpacking (for a compressed file).
+- **Debug report: reading the chat files.** The preview took 8.6 s but the steps inside it only 5.7 s; a new line says how long reading the chat files of the exports took (it happens before the steps).
+- **Debug report: pictures that lie on their side.** The last report counted 255 pairs of pictures with the same shape turned by 90 degrees (a portrait and a landscape picture). If one of them is the HD version of the other with a rotation flag, the export would show it twice in two orientations. For pairs of very different size the thumbnails are now also compared turned by 90 degrees; `turnedTwin` in the list says it is one picture. Only counted, never joined (the debug page only; it costs a little time there).
+
 ## 0.13.3
 
 A real report of a 1.4 GB chat (import 62 s, preview 10 s) showed where the time goes: voice messages 46 %, building and copying the media 33 %, the verification 14 %, the search for HD twins 6 % (and 92 % of the preview). This version takes the three things that can be improved without a trade-off.

@@ -317,10 +317,11 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
     // A big file is encrypted piece by piece and written out at once (browser version): it is never in memory as a whole.
     const sink = size >= streamFrom && stashStream && typeof fsx.stream === 'function' && !isVcardFile(m.file) ? stashStream() : null;
     let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length, seconds = null, bars = null, pushMs = 0;
+    const timing = { readMs: 0, crcMs: 0, inflateMs: 0 };
     if (sink) {
       const e = beginEncrypt(size, sink), head = []; let headLen = 0;
       try {
-        fsx.stream(file, (piece) => { if (headLen < 262144) { const part = piece.subarray(0, 262144 - headLen); head.push(Buffer.from(part)); headLen += part.length; } const t = now(); e.push(piece); pushMs += now() - t; });
+        fsx.stream(file, (piece) => { if (headLen < 262144) { const part = piece.subarray(0, 262144 - headLen); head.push(Buffer.from(part)); headLen += part.length; } const t = now(); e.push(piece); pushMs += now() - t; }, undefined, timing);
       } catch (err) { try { sink.abort?.(); } catch { /* the original error is the one to show */ } throw err; }
       const r = e.finish();
       ({ name, localKey, plainHash } = r); length = size;
@@ -352,7 +353,7 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
       blobs.push({ name, blob: stash?.(made.blob) ?? made.blob }); // the browser version moves the bytes out of memory at once (see web/shims/fs.js)
     }
     seen.n++; seen.bytes += length; seen.max = Math.max(seen.max, length);
-    if (tFile) say(`media: file no. ${seen.n}, ${mb(length)}, took ${Math.round(now() - tFile)} ms (${(length / 1048576 / Math.max(0.001, (now() - tFile) / 1000)).toFixed(0)} MB/s${sink ? `; encrypting and writing ${Math.round(pushMs)} ms, the rest is reading` : ''})`);
+    if (tFile) say(`media: file no. ${seen.n}, ${mb(length)}, took ${Math.round(now() - tFile)} ms (${(length / 1048576 / Math.max(0.001, (now() - tFile) / 1000)).toFixed(0)} MB/s${sink ? `; reading ${Math.round(timing.readMs)} ms, ZIP checksum ${Math.round(timing.crcMs)} ms${timing.inflateMs ? `, unpacking ${Math.round(timing.inflateMs)} ms` : ''}, encrypting and writing ${Math.round(pushMs)} ms` : ''})`);
     if (seen.n % 25 === 0 || seen.bytes - seen.loggedAt >= 50 * 1048576) { seen.loggedAt = seen.bytes; say(`media: ${seen.n} files done, ${mb(seen.bytes)} read, largest ${mb(seen.max)}`); }
     // An animation (a GIF sent as a looping video) is flagged so that Signal plays it in a loop without sound, like its own GIFs
     const gif = !voice && (m.gif ?? /-GIF-/.test(m.file)) && info.type.startsWith('video/');

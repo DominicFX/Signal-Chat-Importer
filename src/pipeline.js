@@ -178,7 +178,7 @@ export async function runJobs(o) {
           if (dbg) log(`debug: job ${results.length}: the two versions of HD pictures were looked for before (the preview), ${loaded.hdTwins ?? 0} joined, not searched again`);
         } else {
           const t0 = clock(), mTwins = readMark(), st0 = { ...media.body.probe.stats };
-          const r = await mergeTwins(loaded.messages, (m) => (isLeftOut(job.content, m) ? null : media.body.probe(m)));
+          const r = await mergeTwins(loaded.messages, (m) => (isLeftOut(job.content, m) ? null : media.body.probe(m)), { turnedCheck: !!dbg });
           if (r.merged) { loaded.messages = r.messages; loaded.hdTwins = (loaded.hdTwins ?? 0) + r.merged; loaded.hdTwinsDropped = [...(loaded.hdTwinsDropped ?? []), ...r.dropped]; }
           loaded.hdTwinsKey = twinKey;
           addLap('looking for the two versions of HD pictures', clock() - t0);

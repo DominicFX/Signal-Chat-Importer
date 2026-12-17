@@ -337,3 +337,34 @@ test('a preview and the import that follows it search for HD twins once', async 
   assert.equal(lines.filter((l) => /looking for the two versions of HD pictures took/.test(l)).length, 1, 'searched once');
   assert.ok(lines.some((l) => /were looked for before \(the preview\), 1 joined, not searched again/.test(l)));
 });
+
+test('a picture that lies on its side is counted as "turned", and with the debug check as "turnedTwin" when it is the same picture', async () => {
+  const W = 320, H = 240, big = picture(W, H, 1);
+  const turn90 = (rgba, w, h) => { const out = Buffer.alloc(rgba.length); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgba.copy(out, (x * h + (h - 1 - y)) * 4, (y * w + x) * 4, (y * w + x) * 4 + 4); return out; };
+  const hd = Buffer.from(jpeg.encode({ data: big, width: W, height: H }, 95).data);
+  const turned = turn90(big, W, H); // H wide and W high
+  const normalTurned = Buffer.from(jpeg.encode({ data: shrink(turned, H, W), width: H / 2, height: W / 2 }, 35).data);
+  const other = twinFiles(2).normal;
+  assert.ok(hd.length > normalTurned.length * 2, 'the HD file is much bigger');
+  assert.equal((await judgeTwins(probeOf(hd), probeOf(normalTurned))).why, 'turned', 'without the check it is only counted');
+  assert.equal((await judgeTwins(probeOf(hd), probeOf(normalTurned), { turnedCheck: true })).why, 'turnedTwin');
+  const otherTurned = Buffer.from(jpeg.encode({ data: shrink(turn90(picture(W, H, 3), W, H), H, W), width: H / 2, height: W / 2 }, 35).data);
+  assert.equal((await judgeTwins(probeOf(hd), probeOf(otherTurned), { turnedCheck: true })).why, 'turned', 'another picture on its side is no twin');
+  void other;
+});
+
+test('ZipFS.stream tells where the time went when it is asked to', () => {
+  const data = Buffer.alloc(3_000_000, 5);
+  for (const level of [0, 6]) {
+    const z = zipOf({ 'a.bin': data }, level).fs, timing = { readMs: 0, crcMs: 0, inflateMs: 0 };
+    let got = 0;
+    z.stream('a.bin', (p) => { got += p.length; }, undefined, timing);
+    assert.equal(got, data.length);
+    assert.ok(timing.readMs >= 0 && timing.crcMs >= 0);
+    assert.equal(level === 0 ? timing.inflateMs : 1, level === 0 ? 0 : 1);
+    if (level === 6) assert.ok(timing.inflateMs >= 0);
+  }
+  const plain = zipOf({ 'a.bin': data }, 0).fs; let n = 0;
+  plain.stream('a.bin', (p) => { n += p.length; });
+  assert.equal(n, data.length, 'without the timing object it works as before');
+});

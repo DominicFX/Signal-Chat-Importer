@@ -170,18 +170,25 @@ export class ZipFS {
    * bomb ratio, size and CRC at the end). A stored file is cut into pieces as it is read. A compressed one is unpacked piece by piece where the
    * runtime can do that (the browser build can); elsewhere it is unpacked whole and then cut.
    */
-  stream(name, onPiece, piece = 4 * 1048576) {
+  stream(name, onPiece, piece = 4 * 1048576, timing = null) {
     const real = this.resolve(name);
     if (real === null) throw new Error(`File not found in the export: ${name}`);
     const e = this.files.get(this.prefix + real);
     const dataAt = this.#check(e);
     let crc = 0, total = 0;
-    const emit = (b) => { total += b.length; if (total > e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`); crc = zlib.crc32(b, crc) >>> 0; onPiece(b); };
-    if (e.method === 0) for (let off = 0; off < e.comp; off += piece) emit(this.src.read(dataAt + off, Math.min(piece, e.comp - off)));
+    // `timing` ({ readMs, crcMs, inflateMs }, optional) is filled with where the time of this call went: the debug report shows it
+    const now = () => globalThis.performance?.now?.() ?? Date.now();
+    const read = (off, len) => { if (!timing) return this.src.read(dataAt + off, len); const t = now(); const b = this.src.read(dataAt + off, len); timing.readMs += now() - t; return b; };
+    const emit = (b) => {
+      total += b.length; if (total > e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`);
+      const t = timing ? now() : 0; crc = zlib.crc32(b, crc) >>> 0; if (timing) timing.crcMs += now() - t;
+      onPiece(b);
+    };
+    if (e.method === 0) for (let off = 0; off < e.comp; off += piece) emit(read(off, Math.min(piece, e.comp - off)));
     else if (typeof zlib.inflateRawStream === 'function') {
       const inf = zlib.inflateRawStream(emit);
       if (!e.comp) inf.push(Buffer.alloc(0), true);
-      for (let off = 0; off < e.comp; off += piece) inf.push(this.src.read(dataAt + off, Math.min(piece, e.comp - off)), off + piece >= e.comp);
+      for (let off = 0; off < e.comp; off += piece) { const b = read(off, Math.min(piece, e.comp - off)), t = timing ? now() : 0; inf.push(b, off + piece >= e.comp); if (timing) timing.inflateMs += now() - t; }
     } else { const whole = this.#extract(e); for (let off = 0; off < whole.length; off += piece) emit(whole.subarray(off, off + piece)); return; }
     if (total !== e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`);
     if (e.size > 0 && crc !== e.crc) throw new Error(`ZIP entry is damaged (checksum): ${e.name}`);

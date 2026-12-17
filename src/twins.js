@@ -160,6 +160,13 @@ const ratio = (p) => p.w / p.h;
 /** The same shape with width and height swapped (a picture that lies on its side). Only counted, never joined: the thumbnails would not match. */
 const sameShapeTurned = (a, b) => a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && Math.abs(ratio(a) * ratio(b) - 1) <= 0.03;
 const sameShape = (a, b) => a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && Math.abs(ratio(a) / ratio(b) - 1) <= 0.03;
+/** A grey thumbnail turned by 90 degrees (clockwise or not). */
+function turnGrid(g, cw) {
+  const out = new Uint8Array(g.length);
+  for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) out[cw ? x * GRID + (GRID - 1 - y) : (GRID - 1 - x) * GRID + y] = g[y * GRID + x];
+  return out;
+}
+
 /** How different are two grey thumbnails: the mean of the differences and their 90th percentile. */
 function thumbDiff(a, b) {
   const d = new Uint8Array(a.length);
@@ -176,7 +183,7 @@ const sameThumb = (d) => d.mean <= 4 && d.p90 <= 12;
  * The cheap checks come first, the file is only opened for pairs that passed them, the thumbnail comes last.
  * @returns {Promise<{ twins: boolean, why?: 'kind'|'size'|'unreadable'|'shape'|'length'|'content', diff?: { mean: number, p90: number } }>}
  */
-export async function judgeTwins(a, b) {
+export async function judgeTwins(a, b, opts = {}) {
   if (!a || !b || a.type !== b.type) return { twins: false, why: 'kind' };
   const hi = Math.max(a.bytes, b.bytes), lo = Math.min(a.bytes, b.bytes);
   if (!lo || hi / lo < (a.type === 'video' ? 1.2 : 1.1)) return { twins: false, why: 'size' }; // two files of one size are two pictures
@@ -187,7 +194,16 @@ export async function judgeTwins(a, b) {
     if (!(ia.seconds > 0 && ib.seconds > 0 && Math.abs(ia.seconds - ib.seconds) <= 0.35)) return { twins: false, why: 'length' };
     return { twins: true };
   }
-  if (!sameShape(ia, ib)) return { twins: false, why: sameShapeTurned(ia, ib) ? 'turned' : 'shape' }; // 'turned': one is upright, the other lies on its side
+  if (!sameShape(ia, ib)) {
+    if (!sameShapeTurned(ia, ib)) return { twins: false, why: 'shape' };
+    // One lies on its side. Never joined (the file would have to be turned), but with `turnedCheck` (the debug report) the thumbnails are
+    // compared turned by 90 degrees: 'turnedTwin' says that it is one picture and the export shows it twice in two orientations.
+    if (opts.turnedCheck && hi / lo >= 2) {
+      const [ga, gb] = await Promise.all([a.thumb(), b.thumb()]);
+      if (ga && gb && [true, false].some((cw) => sameThumb(thumbDiff(ga, turnGrid(gb, cw))))) return { twins: false, why: 'turnedTwin' };
+    }
+    return { twins: false, why: 'turned' }; // 'turned': one is upright, the other lies on its side
+  }
   const smaller = Math.min(ia.w * ia.h, ib.w * ib.h), bigger = Math.max(ia.w * ia.h, ib.w * ib.h);
   if (bigger / smaller < 1.2 && hi / lo < 1.5) return { twins: false, why: 'size' }; // the same size: for instance sent twice
   const [ga, gb] = await Promise.all([a.thumb(), b.thumb()]);
@@ -205,7 +221,7 @@ export const areTwins = async (a, b) => (await judgeTwins(a, b)).twins;
  * @returns {Promise<{ messages: object[], merged: number, dropped: object[], rejected: object, near: object[] }>}
  *   `rejected` counts the pairs that were compared and not joined, by reason; `near` are the closest misses (numbers only), for the debug report
  */
-export async function mergeTwins(messages, probe) {
+export async function mergeTwins(messages, probe, opts = {}) {
   const idx = [];
   messages.forEach((m, i) => { if (m.kind === 'attachment' && m.file && !m.voice && !m.gif) idx.push(i); });
   const dropped = new Set(), kept = new Map(); // index -> message that replaces it
@@ -225,7 +241,7 @@ export async function mergeTwins(messages, probe) {
       if (ti && tj && ti !== tj) continue; // two captions: two messages
       const pj = probe(mj);
       if (!pj || pj.type !== pi.type) continue;
-      const r = await judgeTwins(pi, pj);
+      const r = await judgeTwins(pi, pj, opts);
       if (!r.twins) {
         rejected[r.why] = (rejected[r.why] ?? 0) + 1;
         if (r.why === 'content' && r.diff) { near.push({ ...r.diff, dims: r.dims, bytes: r.bytes, gap: (mj.ts - mi.ts) / 1000 }); near.sort((x, y) => x.mean - y.mean); near.length = Math.min(near.length, 5); }

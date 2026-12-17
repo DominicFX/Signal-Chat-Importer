@@ -69,3 +69,26 @@ test('a caption in an export without media ("Bild weggelassen" + caption) is not
   const chat = summarize(readFrames(snap, k.mbk)).chats.find((c) => c.recipient?.e164 === '+4915550199' + '01');
   assert.equal(chat.messageCount, 3, 'Hallo, the photo with its caption, and the caption that only the text export has (without the placeholder line)');
 });
+
+// The same two exports in the other order: the export without media comes first and holds the caption as a plain text message. The ZIP
+// then brings the picture with that caption. The caption must not stay behind as a second message (a real report: 59 of them).
+for (const order of ['txt-first', 'zip-first']) {
+  test(`a caption of a picture is one message whichever export is imported first (${order})`, async () => {
+    const root = mkTmp('cap2-');
+    const { aep, dir } = makeBackup(root);
+    const zip = path.join(root, 'WhatsApp Chat - Anna.zip');
+    fs.writeFileSync(zip, zipSync({ '_chat.txt': Buffer.from([`${at('10:00:00')} Anna: Hallo`, `${at('10:02:00')} Anna: <Anhang: 0001-PHOTO-2026.jpg>\nSchau mal`, `${at('10:05:00')} Anna: Schau mal`].join('\n') + '\n'), '0001-PHOTO-2026.jpg': JPEG }));
+    const txt = path.join(root, 'WhatsApp Chat mit Anna.txt');
+    fs.writeFileSync(txt, [`${at('10:00:00')} Anna: Hallo`, `${at('10:02:00')} Anna: Schau mal ${'\u200e'}Bild weggelassen`, `${at('10:05:00')} Anna: Schau mal`, `${at('10:06:00')} Anna: Bild weggelassen\nNur im Text`].join('\n') + '\n');
+    const jobs = [];
+    for (const f of order === 'txt-first' ? [txt, zip] : [zip, txt]) { const prep = await prepareExport(f); jobs.push({ label: f, exportDir: prep.dir, source: prep.source, me: 'Ich', timeZone: 'UTC', target: { mode: 'new', name: 'Anna Beispiel', phone: '+49 155 50199 01' } }); }
+    const out = path.join(root, 'out');
+    const r = await runJobs({ snapshotDir: dir, key: aep, outDir: out, validate: null, jobs });
+    assert.ok(r.results.every((x) => x.ok));
+    const snap = findSnapshots(out).at(-1), k = deriveKeys(snap, aep);
+    const chat = summarize(readFrames(snap, k.mbk)).chats.find((c) => c.recipient?.e164 === '+4915550199' + '01');
+    // Hallo, the picture with its caption, the real text "Schau mal" three minutes later, the caption only the text export has
+    assert.equal(chat.messageCount, 4, 'Hallo, picture with caption, the separate text, the caption without picture');
+    assert.equal(r.newMedia, 1);
+  });
+}

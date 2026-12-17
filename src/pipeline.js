@@ -6,6 +6,8 @@ import { deriveKeys, newKeys, readFrames, summarize, writeSnapshot } from './bac
 import { buildFrames, createContactChat, existingItems, phoneDigits, sortChatItems } from './importer.js';
 import { mergeChats } from './merge.js';
 import { removeChats } from './remove.js';
+import { mergeTwins } from './twins.js';
+import { isLeftOut } from './content.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
 import { loadValidator } from './validate.js';
@@ -88,7 +90,17 @@ export async function runJobs(o) {
   // Debug page only (o.debug): more detail in the log - counts, the shape of lines that are not messages, times. Never a name or a text.
   const dbg = o.debug ? { shapes: o.debug.shapes !== false, samples: !!o.debug.samples } : null;
   const clock = () => globalThis.performance?.now?.() ?? Date.now();
-  const lap = (label, t0) => { if (dbg) log(`debug: ${label} took ${Math.round(clock() - t0)} ms`); };
+  const tStart = clock(), laps = new Map(); // time per step, summed over the jobs: the debug report ends with the list
+  const addLap = (label, ms) => laps.set(label.replace(/^job \d+: /, ''), (laps.get(label.replace(/^job \d+: /, '')) ?? 0) + ms);
+  // What a step read from the chosen file (the browser counts it, see web/worker.js); null where nothing counts (the programs on a computer).
+  const readMark = () => { const s = globalThis.__readStats; return s ? { b: s.bytes, c: s.calls } : null; };
+  const readNote = (m0) => { const m1 = readMark(); return m0 && m1 && m1.b > m0.b ? `, read ${((m1.b - m0.b) / 1048576).toFixed(0)} MB from the chosen file in ${m1.c - m0.c} reads` : ''; };
+  const lap = (label, t0, m0 = null) => { const ms = clock() - t0; addLap(label, ms); if (dbg) log(`debug: ${label} took ${Math.round(ms)} ms${readNote(m0)}`); };
+  const timeSummary = () => { // the steps by time, the biggest first: shows where a run spends its time
+    const T = clock() - tStart, sum = [...laps.values()].reduce((x, y) => x + y, 0);
+    const parts = [...laps].sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${Math.round(v)} ms (${Math.round(100 * v / T)} %)`);
+    log(`debug: time per step: ${parts.join('; ')}; the rest ${Math.round(Math.max(0, T - sum))} ms; total ${Math.round(T)} ms`);
+  };
   const touched = new Set();
   let tStep = clock();
   const { k, frames } = o.session ?? inspectBackup(o.snapshotDir, o.key);
@@ -103,7 +115,9 @@ export async function runJobs(o) {
     const res = { label: job.label, ok: false };
     results.push(res);
     try {
+      const tLoad = clock(), mLoad = readMark();
       const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null, password: job.password ?? null });
+      lap(`job ${results.length}: reading the export`, tLoad, mLoad);
       log(`job ${results.length}/${o.jobs.length}: export read, ${loaded.messages.length} messages`);
       if (dbg) {
         const at = `debug: job ${results.length}`;
@@ -147,11 +161,33 @@ export async function runJobs(o) {
       // Voice messages: the browser converts them with its own audio codecs, which is asynchronous, so it is done before the messages are built.
       let voiceCache = null;
       if (!dryRun && o.voiceConverter && (job.convertVoice ?? o.convertVoice ?? true)) {
-        const v = await convertVoices(job.exportDir, loaded.messages, o.voiceConverter, { content: job.content, log });
+        const tVoice = clock(), mVoice = readMark();
+        const v = await convertVoices(job.exportDir, loaded.messages, o.voiceConverter, { content: job.content, log, detail: !!dbg });
+        lap(`job ${results.length}: converting the voice messages`, tVoice, mVoice);
         voiceCache = v.done;
         if (v.failed) warnings.push(`${v.failed} voice message(s) could not be converted to AAC (this browser may have no AAC encoder) - they stay Ogg/Opus and may not play on iOS.`);
       }
       const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { voiceCache, stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null, stash: o.stash ?? null, stashStream: o.stashStream ?? null, log });
+      // WhatsApp's HD pictures and videos are two files and two messages in the export (the normal version and the HD version): keep the bigger one.
+      let twinsMerged = 0, twinsDropped = [];
+      if (job.source?.id === 'whatsapp' && media.body.probe) {
+        const t0 = clock(), mTwins = readMark(), st0 = { ...media.body.probe.stats };
+        const r = await mergeTwins(loaded.messages, (m) => (isLeftOut(job.content, m) ? null : media.body.probe(m)));
+        // The result is kept on the export: a preview and the import that follows it share it, and the second search finds nothing left to join.
+        if (r.merged) { loaded.messages = r.messages; loaded.hdTwins = (loaded.hdTwins ?? 0) + r.merged; loaded.hdTwinsDropped = [...(loaded.hdTwinsDropped ?? []), ...r.dropped]; }
+        twinsMerged = loaded.hdTwins ?? 0; twinsDropped = loaded.hdTwinsDropped ?? [];
+        addLap('looking for the two versions of HD pictures', clock() - t0);
+        if (dbg) {
+          // numbers only: how many pairs were compared and not joined, and why; the closest misses of the picture content check
+          // (mean and 90th percentile of the grey differences, the sizes of both pictures, the time between them)
+          const why = Object.entries(r.rejected ?? {}).map(([k, n]) => `${k} ${n}`).join(', ') || 'none';
+          const kb = (n) => `${Math.round(n / 1024)} KB`;
+          const near = (r.near ?? []).map((d) => `${d.mean.toFixed(1)}/${d.p90} (${d.dims?.[0]}x${d.dims?.[1]} ${kb(d.bytes?.[0] ?? 0)} vs ${d.dims?.[2]}x${d.dims?.[3]} ${kb(d.bytes?.[1] ?? 0)}, ${d.gap} s apart)`).join(' ');
+          const st = media.body.probe.stats, d = (k) => st[k] - (st0[k] ?? 0);
+          log(`debug: job ${results.length}: looking for the two versions of HD pictures took ${Math.round(clock() - t0)} ms${readNote(mTwins)}, ${r.merged} joined, not joined: ${why}${near ? `; closest misses ${near}` : ''}`);
+          log(`debug: job ${results.length}: HD twin search opened ${d('images')} pictures for their shape (${Math.round(d('imageMs'))} ms), made ${d('thumbs')} thumbnails (${Math.round(d('thumbMs'))} ms), looked into ${d('videos')} videos (${Math.round(d('videoMs'))} ms: ${d('ranged')} by range, ${d('streamed')} streamed, ${(d('streamBytes') / 1048576).toFixed(0)} MB streamed)`);
+        }
+      }
       const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
       if (chat.recipient?.type === 'group') {
         // Every sender of the export (except you) must be matched with a member of the Signal group.
@@ -167,15 +203,16 @@ export async function runJobs(o) {
         target.group = { members: members.map((m) => m.id), authors };
       }
       const before = dbg ? kindCounts(working, chat.chatId) : null;
-      tStep = clock();
+      tStep = clock(); const mBuild = readMark();
       const mt = dbg ? makeTally() : null, cmp = dbg ? makeCompare() : null;
       const { frames: added, stats, replace } = buildFrames(working, target, loaded.messages, media.body, { content: job.content, update: !!job.update, tally: mt?.tally, diag: cmp?.compare });
+      if (twinsMerged) { stats.hdTwins = twinsMerged; for (const d of twinsDropped) mt?.tally('skipped', d.ts); }
       if (replace.size) for (let i = 0; i < working.length; i++) { const r = replace.get(working[i]); if (r) working[i] = r; } // updated messages take the place of the old ones
       working.push(...added);
       blobs.push(...media.blobs);
       touched.add(chat.chatId);
       if (dbg) {
-        lap(`job ${results.length}: building the messages and media`, tStep);
+        lap(`job ${results.length}: building the messages and media`, tStep, mBuild);
         log(`debug: job ${results.length}: chat #${chat.chatId} (${chat.recipient?.type ?? '?'}) before ${JSON.stringify(before)} after ${JSON.stringify(kindCounts(working, chat.chatId))}; matched exactly ${stats.matchedExact}, within 2 s ${stats.matchedNear ?? 0}, paired by second ${stats.matchedPaired}, new frames ${added.length}, replaced ${replace.size}, mode ${job.target.mode}${res.mergedIntoNewChat ? ' (into the chat an earlier export made)' : ''}`);
       }
       if (cmp && cmp.counts().length) log(`debug: job ${results.length}: new messages written next to old ones of the chat, by how they relate to what is at that time: ${JSON.stringify(Object.fromEntries(cmp.counts()))}`);
@@ -234,7 +271,7 @@ export async function runJobs(o) {
       for (const [month, row] of monthCounts(working, id)) log(`debug: end result: chat #${id} month ${month}: ${JSON.stringify(row)}`);
     }
   }
-  if (dryRun) return out;
+  if (dryRun) { if (dbg) timeSummary(); return out; }
   if (results.some((r) => !r.ok) || merges.some((r) => !r.ok) || (removal && !removal.ok)) return { ...out, aborted: true }; // one failure: nothing is written
   if (!results.some((r) => r.ok) && !merges.some((r) => r.ok) && !removal && !newKey) return out;
 
@@ -280,6 +317,8 @@ export async function runJobs(o) {
   out.verification = verifySnapshot(written.dir, kOut, { only: o.verifyNewOnly ? new Set(blobs.map((b) => b.name)) : null });
   lap('verifying the written files', tStep);
   log(`verify: checked ${out.verification.checkedAttachments}, not stored ${out.verification.notStored}, problems ${out.verification.problems.length}`);
+  if (dbg) log(`debug: verify decrypted ${out.verification.decrypted} new files, ${((out.verification.decryptedBytes ?? 0) / 1048576).toFixed(0)} MB`);
+  if (dbg) timeSummary();
   out.outSnapshot = written.dir;
   out.newMedia = blobs.length;
   return out;

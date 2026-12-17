@@ -187,6 +187,17 @@ export class ZipFS {
     if (e.size > 0 && crc !== e.crc) throw new Error(`ZIP entry is damaged (checksum): ${e.name}`);
   }
 
+  /**
+   * A piece of a STORED file (not compressed), for looking at a few bytes without reading the rest: null if the file is compressed
+   * (it can only be read from the start) or the piece is outside it. No checksum is checked: this is for probing, a real read checks it.
+   */
+  readRange(name, off, len) {
+    const real = this.resolve(name);
+    const e = real === null ? null : this.files.get(this.prefix + real);
+    if (!e || e.method !== 0 || off < 0 || len < 0 || off + len > e.comp) return null;
+    return this.src.read(this.#check(e) + off, len);
+  }
+
   /** The checks that come before any byte of an entry is read; returns where its data starts. */
   #check(e) {
     if (e.flags & 1) throw new Error(`Encrypted ZIP entries are not supported: ${e.name}`);
@@ -247,6 +258,17 @@ export class DirFS {
     } finally { fs.closeSync(fd); }
   }
   has(name) { return this.resolve(name) !== null; }
+  /** A piece of a file, for looking at a few bytes without reading the rest (see ZipFS.readRange); null if it is outside the file. */
+  readRange(name, off, len) {
+    const real = this.resolve(name);
+    if (real === null || off < 0 || len < 0) return null;
+    let fd = null;
+    try {
+      fd = fs.openSync(path.join(this.root, real), 'r');
+      const buf = Buffer.alloc(len), n = fs.readSync(fd, buf, 0, len, off);
+      return n === len ? buf : null;
+    } catch { return null; } finally { if (fd !== null) fs.closeSync(fd); }
+  }
   read(name) {
     const real = this.resolve(name);
     if (real === null) throw new Error(`File not found in the export: ${name}`);

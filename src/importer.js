@@ -317,6 +317,15 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
     const o = olds.find((x) => x.kind === 'media' && x.authorId === e.authorId && Math.abs(Number(second(x.dateSent) - sec)) <= 2 && captionOf(x).trim() === want);
     if (o) { e.near = true; place(e.m, e.authorId, o.dateSent ?? e.dateSent); }
   }
+  // Pass 1d: the other way round. A picture with a caption that the chat holds only as a plain text message (the export without media came
+  // first, where the caption is a line of its own) takes the place of that text, so the caption stays one message and does not appear twice.
+  // Texts that an exact match above already claimed, and messages Signal itself has edited, stay as they are.
+  for (const e of list) {
+    if (e.old || e.kind !== 'attachment' || e.isContact || !e.m.text || !clean(e.m.text)) continue;
+    const want = clean(e.m.text), sec = second(e.dateSent);
+    const o = olds.find((x) => x.kind === 'text' && !x.used && x.authorId === e.authorId && Math.abs(Number(second(x.dateSent) - sec)) <= 2 && clean(stripReply(x.text)) === want && get(x.item, 6) === undefined);
+    if (o) { o.used = true; e.old = o; e.joinsCaption = true; }
+  }
   list = list.filter((e) => { if (!e.near) return true; stats.skippedExisting++; note('existing', e.m.ts); return false; }); // already there: nothing to add or change
 
   // Pass 2 (update only): a message that matched nothing exactly may still be an old message that was read differently
@@ -389,7 +398,8 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
       const merged = carryOver(old, parse(get(parse(frame), 4)));
       if (!rebuilt && signature(merged) === signature(old.item)) { stats.skippedExisting++; note('existing', m.ts); continue; } // nothing new to say
       replace.set(old.raw, enc.msg(4, [build(merged)]));
-      stats.updated++; note('updated', m.ts);
+      if (e.joinsCaption) { stats[counted]++; stats.captionsJoined = (stats.captionsJoined ?? 0) + 1; note('added', m.ts); } // the picture is new to the chat; its caption was there as text
+      else { stats.updated++; note('updated', m.ts); }
     } else {
       out.push(frame);
       stats[counted]++; note('added', m.ts);

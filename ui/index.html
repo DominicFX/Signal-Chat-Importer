@@ -923,6 +923,7 @@ function updatePreview() {
     if (st.updated) parts.push(sep() + t('pv.updated', { n: st.updated }));
     if (st.keptEdited) parts.push(sep() + t('pv.keptEdited', { n: st.keptEdited }));
     if (st.skippedExisting) parts.push(' · ' + t('pv.dups', { n: st.skippedExisting }));
+    if (st.hdTwins) parts.push(' · ' + t('pv.twins', { n: st.hdTwins }));
     if (st.skippedFiltered) parts.push(' · ' + t('pv.filtered', { n: st.skippedFiltered }));
     if (st.pollAsText) parts.push(' · ' + t('pv.pollText', { n: st.pollAsText }));
     if (res.createdChat) parts.push(' · ' + t('pv.newChatFor', { phone: res.createdChat.phone }));

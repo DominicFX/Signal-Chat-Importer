@@ -8,6 +8,11 @@ import { isLeftOut } from './content.js';
 import { WaveformMeter, withWaveform } from './waveform.js';
 
 const RATE = 48000;
+const now = () => globalThis.performance?.now?.() ?? Date.now();
+
+/** What the conversions since the last reset cost (the debug report shows it; nothing here is a name or a content). */
+export const voiceStats = { n: 0, audioSeconds: 0, decodeMs: 0, encodeMs: 0, inBytes: 0, outBytes: 0, slowestMs: 0 };
+const resetStats = () => Object.assign(voiceStats, { n: 0, audioSeconds: 0, decodeMs: 0, encodeMs: 0, inBytes: 0, outBytes: 0, slowestMs: 0 });
 
 /** Can this browser decode Opus and encode AAC? */
 export async function webCodecsVoiceSupported(g = globalThis) {
@@ -42,13 +47,16 @@ export async function opusToM4a(bytes, g = globalThis) {
     encoder.configure({ codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: ch, bitrate: 48000 });
     decoder.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: ch, description: ogg.head });
     let t = 0;
+    const t0 = now();
     for (const p of ogg.packets) {
       const samples = opusPacketSamples(p);
       decoder.decode(new g.EncodedAudioChunk({ type: 'key', timestamp: Math.round(t * 1e6 / RATE), duration: Math.round(samples * 1e6 / RATE), data: p }));
       t += samples;
     }
     await decoder.flush();
+    const t1 = now();
     await encoder.flush();
+    voiceStats.decodeMs += t1 - t0; voiceStats.encodeMs += now() - t1; voiceStats.audioSeconds += t / RATE;
   } catch (e) { failure = failure ?? e; } finally {
     try { decoder.close(); } catch { /* already closed */ }
     try { encoder.close(); } catch { /* already closed */ }
@@ -71,9 +79,11 @@ function measure(data, meter, channels) {
  * @param {(bytes: Uint8Array) => Promise<Buffer|null>} convert
  * @returns {Promise<{done: Map<string, Buffer>, failed: number}>} converted files by their name in the export
  */
-export async function convertVoices(exportDir, messages, convert, { content = null, log = null } = {}) {
+export async function convertVoices(exportDir, messages, convert, { content = null, log = null, detail = false } = {}) {
   const fsx = openExport(exportDir), done = new Map();
   let failed = 0, seen = 0;
+  resetStats();
+  const t0 = now();
   for (const m of messages) {
     if (m.kind !== 'attachment' || !m.file || done.has(m.file) || !(m.voice ?? /-AUDIO-/.test(m.file))) continue;
     if (content && isLeftOut(content, m)) continue;
@@ -82,10 +92,16 @@ export async function convertVoices(exportDir, messages, convert, { content = nu
     const plain = fsx.read(file);
     if (!(plain[0] === 0x4f && plain[1] === 0x67 && plain[2] === 0x67 && plain[3] === 0x53)) continue; // not Ogg
     seen++;
+    const t1 = now();
     const m4a = await convert(plain).catch(() => null);
-    if (m4a) done.set(m.file, m4a); else failed++;
+    voiceStats.slowestMs = Math.max(voiceStats.slowestMs, now() - t1); voiceStats.inBytes += plain.length;
+    if (m4a) { done.set(m.file, m4a); voiceStats.outBytes += m4a.length; voiceStats.n++; } else failed++;
     if (seen % 25 === 0) log?.(`voice: ${seen} voice messages looked at, ${done.size} converted`);
   }
   if (seen) log?.(`voice: ${seen} voice messages looked at, ${done.size} converted, ${failed} could not be converted`);
+  if (seen && detail) {
+    const ms = now() - t0, v = voiceStats;
+    log?.(`debug: voice messages: ${Math.round(ms)} ms for ${v.n} (mean ${Math.round(ms / Math.max(1, seen))} ms, slowest ${Math.round(v.slowestMs)} ms); ${v.audioSeconds.toFixed(0)} s of audio, ${(v.audioSeconds * 1000 / Math.max(1, ms)).toFixed(1)}x real time; decoding ${Math.round(v.decodeMs)} ms, encoding after it ${Math.round(v.encodeMs)} ms; ${(v.inBytes / 1024).toFixed(0)} KB in, ${(v.outBytes / 1024).toFixed(0)} KB out`);
+  }
   return { done, failed };
 }

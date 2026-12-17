@@ -20,6 +20,9 @@ import { waveformFromPcm16, withWaveform } from './waveform.js';
 import { contactBody, isVcardFile } from './bodies.js';
 import { parseVcard } from './vcard.js';
 import { textBody } from './format.js';
+import { jpegThumb, mp4Info, moovScanner, moovByRanges } from './twins.js';
+
+const now = () => globalThis.performance?.now?.() ?? Date.now();
 
 const sha256 = (...b) => { const h = crypto.createHash('sha256'); for (const x of b) h.update(x); return h.digest(); }; // no joined copy of a big file
 
@@ -210,6 +213,65 @@ function readCards(fsx, name) {
   return cards.length ? cards : null;
 }
 
+/**
+ * What a picture or video file looks like, for finding the two versions of one HD picture (see twins.js): a grey thumbnail of a JPEG,
+ * or the length and shape of an MP4/MOV. null for everything else (and when the file cannot be read: that is never an error).
+ * A big video is read piece by piece to find its moov box; nothing is kept in memory.
+ */
+function probeFile(fsx, name, st) {
+  const isImage = /\.jpe?g$/i.test(name), isVideo = /\.(mp4|mov|m4v)$/i.test(name);
+  if (!isImage && !isVideo) return null;
+  const file = fsx.resolve(name), bytes = file ? fsx.sizeOf?.(file) ?? 0 : 0;
+  if (!bytes) return null;
+  // Nothing is read here: the kind and the size are known from the name and the file system. `info()` (shape, length) and `thumb()`
+  // read the file only when a pair has passed the cheap checks, once each, and keep only the small result, never the picture.
+  let seen = null, made = null;
+  if (isImage) {
+    if (bytes >= STREAM_FROM) return null;
+    const info = () => (seen ??= Promise.resolve().then(() => {
+      const t0 = now(); st.images++;
+      try { const i = sniff(name, fsx.read(file)); return i.type === 'image/jpeg' && i.w && i.h ? { w: i.w, h: i.h } : null; } catch { return null; } finally { st.imageMs += now() - t0; }
+    }));
+    const thumb = () => (made ??= Promise.resolve().then(() => {
+      const t0 = now(); st.thumbs++;
+      try { return jpegThumb(fsx.read(file))?.grey ?? null; } catch { return null; } finally { st.thumbMs += now() - t0; }
+    }));
+    return { type: 'image', bytes, info, thumb };
+  }
+  const info = () => (seen ??= Promise.resolve().then(() => {
+    const t0 = now(); st.videos++;
+    try {
+      // 1. A stored file is read by range: only the headers of its boxes, the media data in between is jumped over.
+      if (typeof fsx.readRange === 'function') {
+        const moov = moovByRanges(bytes, (o, l) => fsx.readRange(file, o, l));
+        if (moov !== undefined) { st.ranged++; return moov ? mp4Info(moov) : null; }
+      }
+      // 2. Otherwise it is read piece by piece, and no further than the moov box.
+      const scan = moovScanner(), STOP = { stop: true };
+      st.streamed++;
+      try {
+        if (bytes < STREAM_FROM || typeof fsx.stream !== 'function') { const all = fsx.read(file); st.streamBytes += all.length; scan.feed(all); }
+        else fsx.stream(file, (piece) => { st.streamBytes += piece.length; scan.feed(piece); if (scan.done()) throw STOP; });
+      } catch (e) { if (e !== STOP) throw e; }
+      const moov = scan.result();
+      return moov ? mp4Info(moov) : null;
+    } catch { return null; } finally { st.videoMs += now() - t0; }
+  }));
+  return { type: 'video', bytes, info, thumb: async () => null };
+}
+
+/** probe(m) for an attachment message, remembered per file. `probe.stats` counts what the probes cost (the debug report shows it). */
+function prober(fsx) {
+  const seen = new Map(), st = { images: 0, imageMs: 0, thumbs: 0, thumbMs: 0, videos: 0, videoMs: 0, ranged: 0, streamed: 0, streamBytes: 0 };
+  const probe = (m) => {
+    if (!m?.file) return null;
+    if (!seen.has(m.file)) { let r = null; try { r = probeFile(fsx, m.file, st); } catch { r = null; } seen.set(m.file, r); }
+    return seen.get(m.file);
+  };
+  probe.stats = st;
+  return probe;
+}
+
 /** Name and size of an attachment's file in the export (nothing is read): lets an update tell whether the file in the backup is the same. */
 function fileInfoOf(fsx, m) {
   const file = fsx.resolve?.(m.file);
@@ -235,6 +297,7 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
     if (!file) { warnings.push(`Attachment missing from export: ${m.file}`); return null; }
     const size = fsx.sizeOf?.(file) ?? 0;
     if (size >= 16 * 1048576) say(`media: about to read file no. ${seen.n + 1}, ${mb(size)} (${seen.n} done, ${mb(seen.bytes)} so far${stashStream && size >= streamFrom ? ', in pieces' : ''})`);
+    const tFile = size >= 16 * 1048576 ? now() : 0;
     // A big file is encrypted piece by piece and written out at once (browser version): it is never in memory as a whole.
     const sink = size >= streamFrom && stashStream && typeof fsx.stream === 'function' && !isVcardFile(m.file) ? stashStream() : null;
     let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length, seconds = null, bars = null;
@@ -273,6 +336,7 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
       blobs.push({ name, blob: stash?.(made.blob) ?? made.blob }); // the browser version moves the bytes out of memory at once (see web/shims/fs.js)
     }
     seen.n++; seen.bytes += length; seen.max = Math.max(seen.max, length);
+    if (tFile) say(`media: file no. ${seen.n}, ${mb(length)}, took ${Math.round(now() - tFile)} ms (${(length / 1048576 / Math.max(0.001, (now() - tFile) / 1000)).toFixed(0)} MB/s)`);
     if (seen.n % 25 === 0 || seen.bytes - seen.loggedAt >= 50 * 1048576) { seen.loggedAt = seen.bytes; say(`media: ${seen.n} files done, ${mb(seen.bytes)} read, largest ${mb(seen.max)}`); }
     // An animation (a GIF sent as a looping video) is flagged so that Signal plays it in a loop without sound, like its own GIFs
     const gif = !voice && (m.gif ?? /-GIF-/.test(m.file)) && info.type.startsWith('video/');
@@ -307,6 +371,7 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
   body.kindOf = (m) => readCards(fsx, m.file) ? 'contact' : null;
   body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;
   body.fileInfo = (m) => fileInfoOf(fsx, m);
+  body.probe = prober(fsx);
   return { body, blobs, warnings };
 }
 
@@ -323,5 +388,6 @@ export function createDryRunFactory(exportDir) {
   body.kindOf = (m) => (readCards(fsx, m.file) ? 'contact' : null);
   body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;
   body.fileInfo = (m) => fileInfoOf(fsx, m);
+  body.probe = prober(fsx);
   return { body, blobs: [], warnings: [] };
 }

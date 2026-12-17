@@ -17,7 +17,7 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
   const indexed = new Set();
   for (let p = 0; p + 67 <= idx.length; p += 67) indexed.add(idx.subarray(p + 3, p + 67).toString('ascii'));
   const problems = [];
-  let checked = 0, notStored = 0;
+  let checked = 0, notStored = 0, decrypted = 0, decryptedBytes = 0;
   for (const raw of frames.slice(1)) {
     const top = parse(raw)[0];
     if (top.f !== 4) continue;
@@ -42,6 +42,7 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
       if (only && !only.has(name)) { checked++; continue; }
       try {
         const bytes = fs.statSync(file).size;
+        decrypted++; decryptedBytes += bytes;
         if (bytes > STREAM_FROM) { // a big file is checked piece by piece, not read into memory whole
           const fd = fs.openSync(file, 'r');
           try {
@@ -59,5 +60,5 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
       checked++;
     }
   }
-  return { checkedAttachments: checked, notStored, problems };
+  return { checkedAttachments: checked, notStored, problems, decrypted, decryptedBytes };
 }

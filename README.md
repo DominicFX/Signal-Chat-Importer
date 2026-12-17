@@ -231,6 +231,7 @@ message Signal itself created, but not restored in the app yet.
 |---|---|---|
 | Text messages (also multi-line) | normal messages with the correct direction and time | verified |
 | Photos, videos, documents, ZIPs | attachments (type detected from content, not from the extension) | verified |
+| WhatsApp pictures and videos sent in HD (the export lists a normal and an HD file) | one message with the HD file; the smaller copy is left out only when it shows the same content | checked with a real export, not restored in the app yet |
 | Stickers | sticker messages with a pseudo pack (or plain images with the *Stickers* option) | verified (as sticker messages) |
 | Voice messages (Ogg/Opus) | converted to AAC/`.m4a` with ffmpeg and flagged as voice message | verified |
 | Calls | entries in the call history: type (voice/video), direction and outcome. **No duration** - neither WhatsApp exports nor Signal's backup format contain one | verified |

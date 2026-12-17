@@ -39,11 +39,12 @@ async function* chunks(file) {
 function blobSource(blob) {
   const reader = new FileReaderSync();
   let total = 0, logged = 0; // how much was read from the chosen file: the debug report shows it in steps of 100 MB
+  const all = (globalThis.__readStats ??= { bytes: 0, calls: 0 }); // over all chosen files: the debug report shows what each step read
   return {
     size: blob.size,
     read(off, len) {
       if (off < 0 || len < 0 || off + len > blob.size) throw new Error('ZIP file is truncated or damaged');
-      total += len;
+      total += len; all.bytes += len; all.calls++;
       if (total - logged >= 100 * 1048576) { logged = total; post({ event: 'log', text: `read: ${(total / 1048576).toFixed(0)} MB read so far from a chosen file of ${(blob.size / 1048576).toFixed(0)} MB` }); }
       return Buffer.from(reader.readAsArrayBuffer(blob.slice(off, off + len)));
     },

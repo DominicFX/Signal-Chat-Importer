@@ -24,7 +24,15 @@ There is also a **browser version** that needs no installation: open [https://si
 recovery key, add your chat exports, and download the finished backup as a ZIP (in Chrome and Edge it can also be written
 straight into a folder). It is the same program as the desktop version, running inside your browser tab:
 **nothing is uploaded** (the page's Content-Security-Policy forbids every network connection), nothing is stored
-(no cookies, no local storage), and closing or reloading the tab - or the lock button / idle timeout - erases everything.
+(no cookies, no local storage), and closing the tab - or the lock button / idle timeout - erases everything. The only thing kept across a reload
+is a short **debug log** (see below), in the tab's `sessionStorage`, which is gone when the tab is closed.
+
+**Something fails? Open `/debug/`** (for example `https://signal.dominicmoritz.com/debug/`): it is the same program, with a **debug report**
+always visible (on the normal page it appears as soon as something fails). It lists the steps of the run with timings, every error with
+its stack trace, and the browser's limits (memory, storage, features). If the tab was closed by the browser (for example for lack of
+memory) the report after the reload says that the previous load ended without leaving the page. File names, chat names and phone numbers
+are replaced; the report holds **no message text, no recovery key and no file content**. *Copy report* copies it for a bug report; nothing
+is sent anywhere. The report is kept as at most 200 lines in the tab's `sessionStorage` until the tab is closed; *Clear log* removes it.
 
 The copy at [https://signal.dominicmoritz.com](https://signal.dominicmoritz.com) is built from this repository (more Signal tools are planned there); the SHA-256 of every file it serves is
 published at [https://signal.dominicmoritz.com/BUILD-HASHES.txt](https://signal.dominicmoritz.com/BUILD-HASHES.txt) so you can compare it with your own build (the files under `/importer/` must match; the site's start page is not part of this repository). The browser version consists of static files only (no server code). Build it with `npm ci && npm run build:web` (output in `dist-web/`) and serve
@@ -80,7 +88,9 @@ In the UI:
    recovery key, click *Open backup*.
 2. **Chats to import** - drop one or **several** chat exports (ZIP files, or a folder containing several ZIPs). Every
    chat gets its own card where you choose:
-   - **Add to an existing Signal chat** or **Create a new chat** (name + phone number),
+   - **Add to an existing Signal chat** (with a search field for name or number; contacts that have no name, number or username at all are
+     hidden until you search for them) or **Create a new chat** (name + phone number; if the backup already has a chat with that
+     number you are told at once and can switch to that chat with one click),
    - which sender in the export is you.
 
    The tool **suggests** the target: a Signal contact with the **same phone number** (best), then the **same name**,
@@ -131,8 +141,10 @@ placeholder lines are skipped with a warning (the exact phrases are from memory 
 
 **Merging duplicate chats.** If one person ends up with two chats (for example one you imported as "name + number" and
 the one Signal created when the person wrote to you), open the optional *Merge duplicate chats* card. It lists pairs it
-found by the same phone number or the same name (the chat whose contact has a Signal account is proposed as the one to
-keep; *Swap direction* turns it around), or you pick any two chats with one person yourself. Nothing is merged until you tick
+found by the same phone number or the very same name (accents and case ignored, digits kept) - but only between a chat **without**
+a Signal account (typically an imported one) and a chat **with** one, and only when the match is unique (two chats with the same name
+are never guessed). The chat with the account is proposed as the one to keep; *Swap direction* turns it around. You can also pick any
+two chats with one person yourself. Nothing is merged until you tick
 the pair. The messages of the second chat move into the kept chat, messages that exist in both (same sender, same second,
 same text/kind) are not doubled, and the emptied chat is removed from the new backup. A merge can also be combined with an
 import in one run, and it always writes a new backup; the original is not changed. Limits: only chats with one person (no groups,

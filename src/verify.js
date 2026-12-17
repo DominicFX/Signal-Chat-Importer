@@ -17,7 +17,7 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
   const indexed = new Set();
   for (let p = 0; p + 67 <= idx.length; p += 67) indexed.add(idx.subarray(p + 3, p + 67).toString('ascii'));
   const problems = [];
-  let checked = 0;
+  let checked = 0, notStored = 0;
   for (const raw of frames.slice(1)) {
     const top = parse(raw)[0];
     if (top.f !== 4) continue;
@@ -28,9 +28,13 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
     const sticker = get(item, 13);
     if (sticker) { const data = get(parse(get(parse(sticker), 1)), 5); if (data) pointers.push(data); }
     for (const rawPtr of pointers) {
-      const ptr = parse(rawPtr);
-      const li = parse(get(ptr, 13));
+      const locator = rawPtr ? get(parse(rawPtr), 13) : null;
+      if (!locator) { notStored++; continue; } // no pointer or no locator at all: nothing stored in this backup
+      const li = parse(locator);
       const localKey = get(li, 9), hash = get(li, 10), size = Number(get(li, 3));
+      // An attachment that was never downloaded to the phone (it only exists on Signal's servers) has no file key and no hash:
+      // the backup holds no file for it, so there is nothing to check.
+      if (!hash || !localKey) { notStored++; continue; }
       const name = crypto.createHash('sha256').update(Buffer.concat([hash, localKey])).digest('hex');
       const file = path.join(filesDir, name.slice(0, 2), name);
       if (!indexed.has(name)) problems.push(`not in index: ${name.slice(0, 12)}`);
@@ -43,5 +47,5 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
       checked++;
     }
   }
-  return { checkedAttachments: checked, problems };
+  return { checkedAttachments: checked, notStored, problems };
 }

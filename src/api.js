@@ -28,7 +28,8 @@ const HEAVY = new Set(['/api/plan', '/api/import', '/api/backup']);
  *                                      are decrypted again (the old media files are copied unchanged and are never loaded into memory)
  * @param {Function|null} [o.onLock]    called after everything was wiped from memory (the browser version also wipes its file system)
  */
-export function createApi({ pickPath = null, prefsPath = null, idleMinutes = null, idleCheckMs = 5_000, maxUploadBytes = 8 * 1024 ** 3, convertVoice = null, light = false, onLock = null } = {}) {
+export function createApi({ pickPath = null, prefsPath = null, idleMinutes = null, idleCheckMs = 5_000, maxUploadBytes = 8 * 1024 ** 3, convertVoice = null, light = false, onLock = null, log = null } = {}) {
+  const note = (text) => { try { log?.(text); } catch { /* a broken logger must never break an import */ } };
   let tmpRoot = null;               // only for an unpacked (still encrypted) Signal backup; created when needed
   let session = null;               // the opened Signal backup: { snapshotDir, k (derived keys), frames, summary } - memory only, the key text is not kept
   const exports = new Map();        // id -> { id, fileName, prep, info, loaded: Map(settings -> loaded) }
@@ -72,6 +73,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
   const chatList = () => session.summary.chats.map((c) => ({
     chatId: c.chatId, type: c.recipient?.type ?? 'other', name: c.recipient?.name ?? '?', e164: c.recipient?.e164 ?? null, messageCount: c.messageCount,
     hasAccount: !!c.recipient?.aciHex, // a contact with a Signal account (the person has written in Signal)
+    unnamed: !!c.recipient?.unnamed, // no name, number or username: the picker hides these until you search
     members: c.recipient?.members?.map((m) => ({ id: m.id, name: m.name, e164: m.e164 })),
   }));
 
@@ -156,8 +158,10 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
       const snaps = findSnapshots(root);
       if (!snaps.length) throw new UserError('noBackupFound');
       const snapshotDir = snaps[snaps.length - 1];
+      note(`backup: snapshot found (${snaps.length}), reading`);
       const { k, frames, summary } = inspectBackup(snapshotDir, key);
       session = { snapshotDir, k, frames, summary }; lockedWhy = null;
+      note(`backup: read, ${frames.length} frames, ${summary.chats.length} chats`);
       return { snapshot: path.basename(snapshotDir), snapshots: snaps.length, chats: chatList(), mergeSuggestions: suggestMerges(session.summary.chats), exports: [...exports.values()].map(view) };
     },
     async '/api/exports/add'({ paths, tz }) {
@@ -232,12 +236,12 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/status'() { return { open: !!session, locked: lockedWhy, idleMinutes: privacy.idleMinutes }; },
     async '/api/plan'({ jobs, merges }) {
       if (!session) throw new UserError('openBackupFirst');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), outDir: null });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), outDir: null, log: note });
     },
     async '/api/import'({ jobs, merges, outPath }) {
       if (!session) throw new UserError('openBackupFirst');
       if (!outPath) throw new UserError('needOutputFolder');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), outDir: path.resolve(outPath), convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), outDir: path.resolve(outPath), log: note, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
     },
   };
 

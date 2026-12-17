@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { createApi } from './api.js';
 
 const uiDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
+let appVersion = ''; // shown next to the title; stays empty if package.json is not shipped with the app
+try { appVersion = JSON.parse(fs.readFileSync(path.join(uiDir, '..', 'package.json'), 'utf8')).version ?? ''; } catch { /* no version to show */ }
 const json = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? x.toString() : x));
 const MAX_JSON = 2 * 1024 * 1024;
 
@@ -53,7 +55,7 @@ export function createServer(opts = {}) {
         const read = (f) => fs.readFileSync(path.join(uiDir, f), 'utf8');
         // flags and translations are part of the page itself (one document, no extra requests)
         const html = read('index.html').replace('/*__FLAGS__*/', () => read('flags.js')).replace('/*__I18N__*/', () => read('i18n.js'))
-          .replace('__PICKER__', String(api.pickerAvailable)).replace(/<(script|style)>/g, `<$1 nonce="${nonce}">`);
+          .replace('__PICKER__', String(api.pickerAvailable)).replace('__VERSION__', () => appVersion).replace(/<(script|style)>/g, `<$1 nonce="${nonce}">`);
         return send(res, 200, html, 'text/html; charset=utf-8', {
           'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         });

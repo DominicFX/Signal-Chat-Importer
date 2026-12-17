@@ -92,5 +92,12 @@ test('merge suggestions: same number or same name; the chat with an account is k
     chat(6n, 'Max', null, null, 9), chat(7n, '+49 170 1', '+49170', null, 1), chat(8n, 'Max Muster', null, null, 1),
   ]);
   assert.deepEqual(s.map((x) => [x.into, x.from, x.reason]), [[2n, 3n, 'number'], [5n, 4n, 'name']]);
+  // numbered contacts ("Contact 62" / "Contact 141") are different people, many chats with one name are ambiguous, two accounts are two people
+  const many = []; for (let n = 1; n <= 60; n++) many.push(chat(BigInt(n + 10), 'Contact ' + n, null, n % 2 ? 'a' + n : null, 1));
+  assert.deepEqual(suggestMerges(many), [], 'names that differ by a number are not the same name');
+  assert.deepEqual(suggestMerges([chat(2n, 'Anna Meier', null, 'a1', 1), chat(3n, 'Anna Meier', null, 'a2', 1)]), [], 'two accounts with one name are two people');
+  assert.deepEqual(suggestMerges([chat(2n, 'Anna Meier', null, 'a1', 1), chat(3n, 'Anna Meier', null, 'a2', 1), chat(4n, 'Anna Meier', '+49170', null, 1)]), [], 'ambiguous: which account is meant?');
+  assert.deepEqual(suggestMerges([chat(2n, 'Anna Meier', null, null, 1), chat(3n, 'Anna Meier', null, null, 1)]), [], 'two chats without an account are not paired by name');
+  assert.deepEqual(suggestMerges([chat(2n, '李小龍', null, 'x', 4), chat(3n, '李小龍', '+8613', null, 9)]).map((x) => [x.into, x.from, x.reason]), [[2n, 3n, 'name']], 'names without spaces work');
   assert.deepEqual(suggestMerges([{ chatId: 1n, messageCount: 1, recipient: { type: 'group', name: 'G' } }, { chatId: 2n, messageCount: 1, recipient: { type: 'group', name: 'G' } }]), [], 'groups are never suggested');
 });

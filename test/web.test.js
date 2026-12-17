@@ -119,6 +119,8 @@ test('browser version: merge two chats of one person (suggestion, swap, manual p
     await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => { (window.__csp ??= []).push(e.violatedDirective); }));
     await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
     assert.ok(await page.locator('#cM.off').count(), 'the merge card is hidden until a backup is open');
+    const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+    assert.equal(await page.locator('#ver').innerText(), 'v' + version, 'the version is shown next to the title');
 
     const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
     await page.waitForSelector('#bPicked span');
@@ -252,3 +254,122 @@ test('browser version: a chosen or dropped export ZIP is read in place and impor
     assert.equal(verifySnapshot(snap, k).problems.length, 0, 'both photos are in the backup and verified');
   } finally { await browser.close(); srv.close(); }
 });
+
+test('browser version: a big contact list is searchable, nameless contacts are hidden, a number that already has a chat is pointed out', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+  const tmp = mkTmp('sci-web-pick-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp, { crowd: 40 }); // invented: 5 chats with a name or number and 40 that only have an account id
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Zoe.zip'), Buffer.from(zipSync({ 'WhatsApp Chat - Zoe/_chat.txt': Buffer.from('[01.02.26, 10:00:00] Zoe: Hallo\n[01.02.26, 10:01:00] \u2800: Antwort\n') })));
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ locale: 'en-US' })).newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles(path.join(tmp, 'WhatsApp Chat - Zoe.zip'));
+    await page.waitForSelector('.chat', { timeout: 60_000 });
+    const card = page.locator('.chat').first();
+    await card.locator('input[type=radio][name^=m]').nth(0).check(); // add to an existing chat
+    const names = () => card.locator('.target select option').evaluateAll((os) => os.map((o) => o.textContent));
+    let shown = await names();
+    assert.equal(shown.length, 1 + 5, 'the placeholder plus the chats with a name or number (the 40 nameless ones are hidden)');
+    assert.match(shown[1], /Note to Self|Anna Meier|Ben Schulz/);
+    assert.deepEqual(shown.filter((x) => /Contact \d+/.test(x)), []);
+    assert.match(await card.locator('.pick .small').innerText(), /40 chats without a name or number are hidden/);
+    assert.ok(shown.every((x) => !/\+4915550123 \(\+4915550123\)/.test(x)), 'a number is not written twice');
+
+    await card.locator('input[type=search]').fill('ben');
+    shown = await names(); assert.equal(shown.length, 2); assert.match(shown[1], /Ben Schulz/);
+    await card.locator('input[type=search]').fill('555 0123'); // by the number, with a space
+    shown = await names(); assert.equal(shown.length, 2); assert.match(shown[1], /^D \(\+4915550123\)/);
+    await card.locator('input[type=search]').fill('contact 1'); // nameless contacts show up when you search for them
+    assert.ok((await names()).length > 5);
+    await card.locator('input[type=search]').fill('zzz');
+    assert.equal((await names()).length, 1); assert.match(await card.locator('.pick .small').innerText(), /No chat matches/);
+    await card.locator('input[type=search]').fill('');
+
+    // a new chat with a number that already has a chat: pointed out at once, one click switches to that chat
+    await card.locator('input[type=radio][name^=m]').nth(1).check();
+    await card.locator('.grid2 input[dir=ltr]').fill('+49 155 50123');
+    assert.match(await card.locator('.msg.warn').innerText(), /already has a chat with this number: D/);
+    await card.locator('.msg.warn button').click();
+    assert.equal(await card.locator('input[type=radio][name^=m]').nth(0).isChecked(), true);
+    assert.match(await card.locator('.target select option:checked').innerText(), /^D /);
+    assert.deepEqual(problems, [], 'no page errors');
+
+    // the same search field in the manual merge
+    await page.click('#mergeManual summary');
+    assert.equal(await page.locator('#mgInto option').count(), 1 + 4, 'four contacts with a name or number (Anna twice, Ben, D)');
+    await page.fill('#mgQ', 'schulz'); assert.equal(await page.locator('#mgFrom option').count(), 2);
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('debug page: /debug/ shows a report with the steps, an error with its stack and names removed; it survives a reload', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+  const tmp = mkTmp('sci-web-debug-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp, { onlineOnly: true }); // with attachments that are not stored in the backup: the import used to fail at the check after writing
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Geheimname Nachname.zip'), Buffer.from(zipSync({ 'WhatsApp Chat - Geheimname Nachname/_chat.txt': Buffer.from('[01.02.26, 10:00:00] Geheimname Nachname: Hallo\n[01.02.26, 10:01:00] \u2800: Antwort\n') })));
+  const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const ctx = await browser.newContext({ locale: 'en-US', permissions: ['clipboard-read', 'clipboard-write'] });
+    const page = await ctx.newPage();
+    const external = [], csp = [];
+    page.on('request', (r) => { if (!r.url().startsWith(srv.url) && !/^(blob|data):/.test(r.url())) external.push(r.url()); });
+    await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => { (window.__csp ??= []).push(e.violatedDirective); }));
+    // the normal page shows no report until something fails
+    await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
+    assert.equal(await page.locator('#dbg').isHidden(), true);
+
+    await page.goto(`${srv.url}/debug/`); await page.waitForSelector('#langFlag svg');
+    assert.equal(await page.locator('#dbg').isVisible(), true, 'the report is always visible on /debug/');
+    let report = await page.inputValue('#dbgText');
+    assert.match(report, new RegExp(`Signal Chat Importer v${version.replace(/\./g, '\\.')} - debug report`));
+    assert.match(report, /Browser: .*Chrom/); assert.match(report, /page loaded \(debug page\)/);
+
+    // a wrong key: the error is in the report, with its stack
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.fill('#bkey', 'wrong'.repeat(13)); await page.click('#bOpen');
+    await page.waitForFunction(() => /ERROR in api \/api\/backup/.test(document.getElementById('dbgText').value), null, { timeout: 60_000 });
+    report = await page.inputValue('#dbgText');
+    assert.match(report, /api \/api\/backup \.\.\./); assert.match(report, /FAILED after \d+ ms/);
+    assert.match(report, /ERROR in api \/api\/backup: UserError: .*\[code keyInvalid\]/, 'the error is named with its code');
+    assert.ok(!report.includes('wrongwrong'), 'the key is not in the report');
+
+    // a real run: the steps of the engine show up, the export's name does not
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles(path.join(tmp, 'WhatsApp Chat - Geheimname Nachname.zip'));
+    await page.waitForSelector('.chat', { timeout: 60_000 });
+    await page.locator('.chat input[type=radio][name^=m]').nth(1).check();
+    await page.locator('.grid2 input[dir=auto]').fill('Neu'); await page.locator('.grid2 input[dir=ltr]').fill('+15555550199');
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg.ok', { timeout: 120_000 });
+    report = await page.inputValue('#dbgText');
+    for (const step of [/backup: read, \d+ frames, \d+ chats/, /import: 1 export\(s\)/, /job 1\/1: export read, 2 messages/, /write: \d+ frames/, /verify: checked 0, not stored 2, problems 0/, /api \/api\/import ok in/]) assert.match(report, step);
+    assert.ok(!/Geheimname|Nachname/.test(report), 'the name of the export is not in the report');
+    assert.ok(!report.includes('+15555550199'), 'phone numbers are replaced');
+
+    await page.click('#dbgCheck'); await page.waitForFunction(() => /Done\. Copy/.test(document.getElementById('dbgMsg').textContent), null, { timeout: 30_000 });
+    assert.match(await page.inputValue('#dbgText'), /self-check engine answers: ok/);
+    await page.click('#dbgCopy');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await page.inputValue('#dbgText'), 'the copy button copies the whole report');
+
+    // after a reload the report tells what the page did before
+    await page.reload(); await page.waitForSelector('#langFlag svg');
+    report = await page.inputValue('#dbgText');
+    assert.match(report, /The page was loaded before in this tab/); assert.match(report, /api \/api\/import ok in/);
+    assert.deepEqual(await page.evaluate(() => window.__csp ?? []), [], 'no Content-Security-Policy violations');
+    assert.deepEqual(external, [], 'no requests to other hosts');
+  } finally { await browser.close(); srv.close(); }
+});
+

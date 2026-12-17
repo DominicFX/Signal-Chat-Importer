@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.6.9
+
+Fixes
+- WhatsApp: a call that a Focus mode silenced ("Stummgeschalteter Videoanruf. Fokusstatus", also "Stummgeschalteter Sprachanruf") was imported
+  as a text written by the chat partner. It is now a missed call. The wording comes from one report; other Focus texts may exist (an unknown
+  call status is reported as a warning, a line that does not start like a call is still a text).
+
+## 0.6.8
+
+Fixes
+- **Creating the backup failed with "undefined is not an object (evaluating 'list[i2].length')"** on a real account. The check after
+  writing the backup crashed on attachments that were never downloaded to the phone (they only exist on Signal's servers; they have no
+  file key and no hash and nothing in `files/`). Such attachments are now skipped and counted (`notStored`). This was also a bug of the
+  desktop version. (The cause was found from the error text and reproduced with a test; it was not seen on the reporter's own data, so
+  if the error stays, the new debug report shows where.)
+
+New
+- **Debug page `/debug/`** and a **debug report**: steps of a run with timings, every error with its stack trace, the browser's limits and,
+  after a reload, what the page did before (a tab closed by the browser for lack of memory is recognised). Names and numbers are replaced,
+  there is no message text and no key. A *Copy report* button, a self-check and *Clear log* are there. On the normal page the report appears
+  once something fails. The log lives in the tab's `sessionStorage` (at most 200 lines) until the tab is closed.
+
+## 0.6.7
+
+- The version is shown next to the title on every page of the program (desktop window, local page and browser version), so bug
+  reports can name it.
+
+## 0.6.6
+
+- The drop-down of existing Signal chats (and the two drop-downs of the manual merge) got a **search field** (name or phone number, accents
+  and case ignored). A real account can have hundreds of chats: contacts that only have an account id (no name, number or username) are
+  hidden until you search for them, the list starts with the most active chats, and a number is no longer written twice ("+49... (+49...)").
+- Typing a phone number for a **new chat** now shows at once if the backup already has a chat with that number ("The backup already has a
+  chat with this number: ...") with a button to add to that chat instead, instead of failing only when the backup is created.
+
+## 0.6.5
+
+Fixes
+- *Merge duplicate chats* suggested far too many pairs: the name comparison ignored digits, so "Contact 62", "Contact 65" and
+  "Contact 141" all counted as "the same name" and every pair was listed (a backup with 246 chats gave a very long list). Suggestions are now
+  strict: only between a chat without a Signal account and one with an account, the very same name (digits kept) or the same number,
+  and only when the match is unique. Two accounts with the same name, or several candidates, are not suggested (pick them by hand).
+- Not changed: the star suggestion for the target chat of an export still compares names without digits (it is only a hint).
+
 ## 0.6.4
 
 New: *What to import*

@@ -35,7 +35,7 @@ test('languages: the ten most spoken (by total speakers) plus German, each with 
 
 test('every button, label and message that the page uses has a text (keys used in index.html exist)', () => {
   const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
-  const used = new Set([...html.matchAll(/data-i18n(?:-html)?="([\w.]+)"/g)].map((m) => m[1]));
+  const used = new Set([...html.matchAll(/data-i18n(?:-html|-ph)?="([\w.]+)"/g)].map((m) => m[1]));
   for (const m of html.matchAll(/\bt\('([\w.]+)'/g)) if (!m[1].endsWith('.')) used.add(m[1]); // keys built at run time ("kind." + name) are checked below
   for (const k of used) assert.ok(T.en[k], `key "${k}" is used in index.html but missing`);
   for (const k of ['kind.text', 'kind.attachment', 'kind.contact', 'kind.poll', 'kind.call', 'kind.deleted', 'why.number', 'why.name', 'why.partial', 'why.group', 'why.only']) assert.ok(T.en[k]);
@@ -71,6 +71,8 @@ test('server: page contains flags and texts, preferences are stored and checked,
     const page = await (await c.page()).text();
     assert.ok(!page.includes('__TOKEN__') && !page.includes('/*__I18N__*/') && !page.includes('/*__FLAGS__*/'), 'placeholders replaced');
     assert.ok(page.includes('globalThis.I18N') && page.includes('globalThis.FLAGS') && page.includes('Pacific/Auckland') === false);
+    const version = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+    assert.ok(page.includes(`const VERSION = '${version}'`) && !page.includes('__VERSION__'), 'the version of package.json is put into the page');
     assert.deepEqual(await (await c.post('/api/prefs')).json(), {});
     assert.equal((await c.post('/api/prefs/set', { lang: 'ar', tz: 'Asia/Kolkata' })).status, 200);
     assert.deepEqual(await (await c.post('/api/prefs')).json(), { lang: 'ar', tz: 'Asia/Kolkata' });

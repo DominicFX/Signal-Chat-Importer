@@ -3,7 +3,8 @@
 // and it adds what only a page can do: choose files and folders, read dropped folders, and save the result.
 //
 // Nothing is sent over the network. The page's Content-Security-Policy forbids any connection (connect-src 'none').
-const worker = new Worker('worker.js');
+const worker = new Worker(new URL('worker.js', document.currentScript?.src || location.href)); // next to this script (the debug page lives in another folder)
+const say = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail }));
 const waiting = new Map();
 let nextId = 1;
 let onProgress = null;
@@ -14,16 +15,21 @@ worker.onmessage = ({ data }) => {
   if (data.event === 'ready') return readyResolve();
   if (data.event === 'progress') return onProgress?.(data.done, data.total);
   if (data.event === 'locked') return onLocked?.();
+  if (data.event === 'log') return say('sci-log', { text: data.text, heap: data.heap });
   const w = waiting.get(data.id); if (!w) return;
   waiting.delete(data.id);
   data.ok ? w.resolve(data.result) : w.reject(Object.assign(new Error(data.error.error), data.error));
 };
-worker.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error(e.message || 'The worker stopped.')); waiting.clear(); };
+worker.onerror = (e) => {
+  say('sci-log', { text: `WORKER ERROR: ${e.message || 'the worker stopped'} (${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno})` });
+  for (const w of waiting.values()) w.reject(new Error(e.message || 'The worker stopped.')); waiting.clear();
+};
+worker.onmessageerror = () => say('sci-log', { text: 'WORKER: a message could not be read (messageerror)' });
 
 const call = async (op, args = {}) => { await ready; return new Promise((resolve, reject) => { const id = nextId++; waiting.set(id, { resolve, reject }); worker.postMessage({ id, op, ...args }); }); };
 
 const reply = (status, obj) => new Response(typeof obj === 'string' ? obj : JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
-const fail = (e) => reply(e?.notFound ? 404 : 400, { error: e?.message ?? String(e), code: e?.code, params: e?.params });
+const fail = (e) => reply(e?.notFound ? 404 : 400, { error: e?.message ?? String(e), code: e?.code, params: e?.params, name: e?.name, stack: e?.stack });
 
 // ---------- choosing files and folders ----------
 // The inputs exist from the start and are clicked synchronously from the user's click: browsers only allow it there.

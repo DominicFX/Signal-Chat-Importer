@@ -123,6 +123,7 @@ export function summarize(frames) {
         const aci = get(c, 1);
         recipients.set(id, {
           id, type: 'contact', name: name || (e164 ? `+${e164}` : username || `Contact ${id}`), e164: e164 ? `+${e164}` : null,
+          unnamed: !name && !e164 && !username, // only an account id is known: no name, number or username
           aciHex: aci ? aci.toString('hex') : null,
           aliases: [name, given, family, username.replace(/\.\d+$/, '')].filter(Boolean),
         });

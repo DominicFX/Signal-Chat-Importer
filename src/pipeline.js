@@ -74,6 +74,8 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  */
 export async function runJobs(o) {
   const dryRun = !o.outDir;
+  const log = (text) => { try { o.log?.(text); } catch { /* logging never breaks an import */ } }; // counts and stages only, never names or message text
+  log(`${dryRun ? 'preview' : 'import'}: ${o.jobs.length} export(s), ${(o.merges ?? []).length} merge(s)`);
   const { k, frames } = o.session ?? inspectBackup(o.snapshotDir, o.key);
   const working = [...frames];
   let summary = summarize(working);
@@ -86,6 +88,7 @@ export async function runJobs(o) {
     results.push(res);
     try {
       const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null, password: job.password ?? null });
+      log(`job ${results.length}/${o.jobs.length}: export read, ${loaded.messages.length} messages`);
       if (!loaded.me) throw new UserError('noMe');
       let chat;
       if (loaded.isGroup && job.target.mode !== 'existing') throw new UserError('newGroup');
@@ -128,11 +131,14 @@ export async function runJobs(o) {
       const { frames: added, stats } = buildFrames(working, target, loaded.messages, media.body, { content: job.content });
       working.push(...added);
       blobs.push(...media.blobs);
+      log(`job ${results.length}/${o.jobs.length}: ${added.length} frames built, ${media.blobs.length} media files, stats ${JSON.stringify(stats)}`);
       warnings.push(...loaded.warnings, ...media.warnings);
       Object.assign(res, { ok: true, stats, targetName: chat.recipient?.name });
       sumStats(total, stats);
     } catch (e) {
       res.error = e.message; res.code = e.code; res.params = e.params;
+      if (!(e instanceof UserError)) res.stack = e.stack; // an unexpected error: keep where it happened (shown in the debug report)
+      log(`job ${results.length}/${o.jobs.length}: FAILED ${e.code ?? e.name}`);
     }
   }
   // Merging two chats of one person (after the imports, so a chat that was just filled can be merged too)
@@ -151,6 +157,7 @@ export async function runJobs(o) {
   if (results.some((r) => !r.ok) || merges.some((r) => !r.ok)) return { ...out, aborted: true }; // one failure: nothing is written
   if (!results.some((r) => r.ok) && !merges.some((r) => r.ok)) return out;
 
+  log(`write: ${working.length} frames, ${blobs.length} new media files`);
   // Output goes to its own folder; the originals stay untouched.
   const parent = path.dirname(o.snapshotDir);
   const outParent = path.join(o.outDir, 'SignalBackups');
@@ -161,12 +168,16 @@ export async function runJobs(o) {
     fs.mkdirSync(d, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(d, name), blob, { mode: 0o600 });
   }
+  log('write: media files copied, writing the snapshot');
   const oldIndex = fs.existsSync(path.join(o.snapshotDir, 'files')) ? fs.readFileSync(path.join(o.snapshotDir, 'files')) : Buffer.alloc(0);
   const filesIndex = Buffer.concat([oldIndex, ...blobs.map((b) => indexEntry(b.name))]);
   const written = writeSnapshot(outParent, working, { mbk: k.mbk, metaKey: k.metaKey, backupId: k.backupId, filesIndex });
+  log('write: snapshot written');
   const validate = o.validate === undefined ? (await import('./validate.js')).validateMain : o.validate;
   out.validation = validate ? await validate(written.main, k) : { ok: null, skipped: true, error: null, unknownFields: [] };
+  log('verify: start');
   out.verification = verifySnapshot(written.dir, o.session?.k ?? o.key, { only: o.verifyNewOnly ? new Set(blobs.map((b) => b.name)) : null });
+  log(`verify: checked ${out.verification.checkedAttachments}, not stored ${out.verification.notStored}, problems ${out.verification.problems.length}`);
   out.outSnapshot = written.dir;
   out.newMedia = blobs.length;
   return out;

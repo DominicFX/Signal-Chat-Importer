@@ -19,32 +19,35 @@ export function nameTokens(s) {
     .filter(Boolean);
 }
 
+/** A name for comparing two chats of one person: accents and case are ignored, but digits are kept ("Contact 62" is not "Contact 141"). */
+const exactName = (s) => (s ?? '').normalize('NFKD')
+  .replace(/[\u0300-\u036f\u0640\u064b-\u065f\u0670\u05b0-\u05c7]/g, '')
+  .toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+
 /**
- * Pairs of one-to-one chats that probably belong to the same person: same phone number, or the same name.
- * The chat with a Signal account (the one the person writes in) is the one to keep; otherwise the one with more messages.
+ * Pairs of one-to-one chats that probably belong to the same person, for merging them. Deliberately strict, because a wrong
+ * suggestion costs the user attention and a long list of them hides the real ones:
+ *  - one chat is without a Signal account (typically an imported one: a name and a number) and the other has an account;
+ *    two chats with accounts are two different people, even with the same name;
+ *  - the same phone number, or the very same name (accents/case ignored, digits kept);
+ *  - only when the match is unique on both sides: two chats with the same name that could both be meant are not suggested
+ *    (the user can still pick them by hand).
  * @param {object[]} chats  summarize().chats (a recipient with `aciHex` has a Signal account)
- * @returns {{into: bigint, from: bigint, reason: 'number'|'name'}[]}
+ * @returns {{into: bigint, from: bigint, reason: 'number'|'name'}[]}  `into` is the chat with the account, `from` the one without
  */
 export function suggestMerges(chats) {
   const people = chats.filter((c) => c.recipient?.type === 'contact');
-  const pairs = [];
-  const taken = new Set();
-  const consider = (a, b, reason) => {
-    const id = [a.chatId, b.chatId].sort().join('|');
-    if (taken.has(id)) return;
-    taken.add(id);
-    const account = (c) => (c.recipient.aciHex ? 1 : 0);
-    const keepA = account(a) !== account(b) ? account(a) > account(b) : a.messageCount !== b.messageCount ? a.messageCount > b.messageCount : a.chatId < b.chatId;
-    pairs.push(keepA ? { into: a.chatId, from: b.chatId, reason } : { into: b.chatId, from: a.chatId, reason });
-  };
-  for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
-    const a = people[i], b = people[j];
-    if (a.recipient.e164 && a.recipient.e164 === b.recipient.e164) consider(a, b, 'number');
-  }
-  for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
-    const a = people[i], b = people[j];
-    const ta = nameTokens(a.recipient.name).join(' '), tb = nameTokens(b.recipient.name).join(' ');
-    if (ta && ta === tb) consider(a, b, 'name');
+  const withAccount = people.filter((c) => c.recipient.aciHex), without = people.filter((c) => !c.recipient.aciHex);
+  const group = (list, keyOf) => { const m = new Map(); for (const c of list) { const k = keyOf(c); if (k) m.set(k, [...(m.get(k) ?? []), c]); } return m; };
+  const pairs = [], used = new Set();
+  for (const [reason, keyOf] of [['number', (c) => c.recipient.e164], ['name', (c) => exactName(c.recipient.name)]]) {
+    const into = group(withAccount, keyOf), from = group(without, keyOf);
+    for (const [k, f] of from) {
+      const i = into.get(k);
+      if (f.length !== 1 || i?.length !== 1 || used.has(f[0].chatId)) continue; // not unique: no suggestion
+      used.add(f[0].chatId);
+      pairs.push({ into: i[0].chatId, from: f[0].chatId, reason });
+    }
   }
   return pairs;
 }

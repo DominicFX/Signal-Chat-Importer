@@ -13,6 +13,7 @@
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
   main { max-width:860px; margin:0 auto; padding:24px 16px 80px; }
   header.top { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; margin-bottom:18px; }
+  .ver { font-size:13px; font-weight:400; color:var(--mute); white-space:nowrap; }
   h1 { font-size:22px; margin:0 0 2px; } .sub { color:var(--mute); margin:0; }
   .tools { display:flex; gap:8px; flex:none; align-items:center; }
   .pop { position:relative; }
@@ -72,6 +73,7 @@
   .secret:not(.shown) { -webkit-text-security:disc; text-security:disc; }
   .kinds { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:2px 14px; margin:6px 0; }
   .kinds .check { display:flex; gap:8px; align-items:center; font-weight:400; margin:3px 0; }
+  .pick { display:grid; gap:6px; } .pick[hidden], .pick > [hidden] { display:none; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; } @media (max-width:560px) { .grid2 { grid-template-columns:1fr; } }
   /* Phones: the buttons move below the title (they used to squeeze it into a narrow column and run off the screen), long words and file names wrap */
   @media (max-width:640px) {
@@ -91,13 +93,14 @@
   .spin { display:inline-block; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r .8s linear infinite; vertical-align:-2px; margin-inline-end:6px; }
   @keyframes r { to { transform:rotate(360deg); } }
   footer { color:var(--mute); font-size:12px; margin-top:24px; }
+  #dbgText { width:100%; box-sizing:border-box; min-height:260px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize:vertical; white-space:pre; overflow:auto; }
 </style>
 </head>
 <body>
 <main>
   <header class="top">
     <div>
-      <h1>Signal Chat Importer</h1>
+      <h1>Signal Chat Importer <span class="ver" id="ver" dir="ltr"></span></h1>
       <p class="sub" data-i18n-html="app.sub"></p>
     </div>
     <div class="tools">
@@ -161,6 +164,7 @@
     <p class="small" data-i18n="merge.intro"></p>
     <div id="mergeList"></div>
     <details id="mergeManual"><summary data-i18n="merge.manualTitle"></summary>
+      <input type="search" id="mgQ" dir="auto" autocomplete="off" spellcheck="false" data-i18n-ph="card.search" style="margin-top:8px">
       <label for="mgInto" data-i18n="merge.pickInto"></label><select id="mgInto"></select>
       <label for="mgFrom" data-i18n="merge.pickFrom"></label><select id="mgFrom"></select>
       <div class="row" style="margin-top:8px"><button id="mgAdd" data-i18n="merge.add"></button></div>
@@ -204,6 +208,14 @@
     <div id="gMsg"></div>
   </section>
 
+  <section class="card" id="dbg" hidden>
+    <h2>Debug report</h2>
+    <p class="small">What the program knows about a problem, with file names, chat names and phone numbers replaced. It holds no message text, no
+      recovery key and no file content. Copy it and send it along with your report. Nothing is sent from this page.</p>
+    <div class="row"><button class="primary" id="dbgCopy" type="button">Copy report</button><button id="dbgCheck" type="button">Run self-check</button><button id="dbgClear" type="button">Clear log</button></div>
+    <div id="dbgMsg" class="small" role="status"></div>
+    <textarea id="dbgText" readonly spellcheck="false" dir="ltr" aria-label="Debug report"></textarea>
+  </section>
   <footer data-i18n="footer"></footer>
 </main>
 
@@ -213,6 +225,8 @@
 const WEB = !!globalThis.SCI_WEB;   // the browser version: everything runs inside this page (see web/main.js)
 const PICKER = WEB || '__PICKER__' === 'true';
 const $ = (id) => document.getElementById(id);
+const VERSION = '__VERSION__'; // filled in by the local server and by the web build
+if (/^\d/.test(VERSION)) { $('ver').textContent = 'v' + VERSION; $('ver').title = 'Signal Chat Importer ' + VERSION; }
 // Masked text fields instead of password fields (see .secret). Browsers that cannot draw the dots keep a real password field.
 const MASKABLE = typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc');
 const SECRET_ATTRS = { autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': '', 'data-bwignore': '' };
@@ -230,10 +244,101 @@ const detectLang = () => { for (const l of navigator.languages ?? [navigator.lan
 /** A server error in the chosen language (falls back to the English text the server sent). */
 const errText = (e) => (e.code && (T[S.lang]['err.' + e.code] || T.en['err.' + e.code]) ? t('err.' + e.code, e.params ?? {}) : (e.message ?? e.error ?? String(e)));
 
+// ---------- debug report (browser version): what happened, step by step, without names ----------
+// Shown on /debug/ always and on the normal page as soon as something fails. It is built from the steps the engine reports (counts only),
+// every call the page makes, errors with their full stack, and the browser's limits. File names, chat names and numbers are replaced.
+const DEBUG = WEB && (/\/debug\/?$/.test(location.pathname) || /[?&]debug\b/.test(location.search));
+const DBG = { t0: performance.now(), lines: [], errors: 0, prev: null, storage: '', hidden: false };
+const DBG_KEY = 'sci-debug-log';
+function redact(text) {
+  let s = String(text ?? '');
+  const names = new Set();
+  for (const it of S.items ?? []) for (const v of [it.fileName, it.title, it.name, it.phone, ...(it.senders ?? []), ...(it.names ?? []), ...(it.phones ?? [])]) if (v && String(v).length >= 3) names.add(String(v));
+  for (const n of [...names].sort((x, y) => y.length - x.length)) s = s.split(n).join('<name>');
+  return s.replace(/\+\d[\d ()-]{6,}\d/g, '<number>');
+}
+const mb = (n) => `${Math.round(n / 1048576)} MB`;
+function dbgLog(text, heap) {
+  const sec = ((performance.now() - DBG.t0) / 1000).toFixed(1).padStart(6);
+  DBG.lines.push(`[${sec}s] ${redact(text)}${heap ? `  (worker heap ${mb(heap)})` : ''}`);
+  if (DBG.lines.length > 400) DBG.lines.splice(0, DBG.lines.length - 400);
+  try { sessionStorage.setItem(DBG_KEY, JSON.stringify(DBG.lines.slice(-200))); } catch { /* storage may be blocked */ }
+  paintDbg();
+}
+/** An error with everything that helps to find it: where it was raised (stack, also from the worker), its code and the page's state. */
+function dbgErr(where, e) {
+  DBG.errors++;
+  const lines = [`ERROR in ${where}: ${e?.name ?? 'Error'}: ${e?.message ?? e ?? ''}${e?.code ? `  [code ${e.code}]` : ''}`];
+  if (e?.stack) lines.push(...String(e.stack).split('\n').slice(0, 14).map((l) => '    ' + l.trim()));
+  dbgLog(lines.join('\n'));
+  const box = $('dbgText'); if (box) box.scrollTop = box.scrollHeight;
+}
+function dbgReport() {
+  const nav = navigator, perf = performance.memory;
+  const head = [
+    `Signal Chat Importer ${/^\d/.test(VERSION) ? 'v' + VERSION : '(version unknown)'} - debug report`,
+    `Time: ${new Date().toISOString()}   Page: ${location.pathname}`,
+    `Browser: ${nav.userAgent}`,
+    `Language: ${nav.language} (interface ${S.lang})   Time zone: ${S.tz || '?'}   Window: ${innerWidth}x${innerHeight} @${devicePixelRatio}x`,
+    `CPU cores: ${nav.hardwareConcurrency ?? '?'}   Device memory: ${nav.deviceMemory ? nav.deviceMemory + ' GB (rounded by the browser)' : 'not reported'}   Page heap: ${perf ? `${mb(perf.usedJSHeapSize)} of ${mb(perf.jsHeapSizeLimit)}` : 'not reported'}`,
+    `Storage quota: ${DBG.storage || 'unknown'}`,
+    `Features: Worker ${typeof Worker}, folder save ${typeof window.showDirectoryPicker === 'function' ? 'yes' : 'no'}, secure context ${window.isSecureContext}, masked fields ${MASKABLE}`,
+    `Backup: ${S.backup ? `open, ${S.backup.chats.length} chats` : 'not open'}   Exports: ${S.items.length}   Busy: ${S.busy}`,
+    ...S.items.map((it, i) => `  export ${i + 1}: ${it.needsPassword ? 'locked' : `${it.source}, ${it.isGroup ? 'group' : '1:1'}, ${describeStats(it.counts)}, target ${it.mode}${it.include ? '' : ', not included'}`}`),
+    '',
+  ];
+  const prev = DBG.prev?.length ? ['--- The page was loaded before in this tab; this is what it logged ---', ...DBG.prev,
+    DBG.prev.some((l) => /pagehide/.test(l)) ? '--- (it left normally: reload or navigation) ---' : '--- (NO "pagehide" at its end: the tab was most likely closed by the browser, for example for lack of memory) ---', ''] : [];
+  return [...head, ...prev, '--- Log of this page load ---', ...DBG.lines].join('\n');
+}
+function paintDbg() {
+  const sec = $('dbg'); if (!sec || !WEB) return;
+  sec.hidden = !(DEBUG || DBG.errors || DBG.prev?.length);
+  if (!sec.hidden) $('dbgText').value = dbgReport();
+}
+if (WEB) {
+  try { const p = JSON.parse(sessionStorage.getItem(DBG_KEY) || 'null'); if (Array.isArray(p) && p.length) DBG.prev = p.map(String); sessionStorage.removeItem(DBG_KEY); } catch { /* ignore */ }
+  navigator.storage?.estimate?.().then((q) => { DBG.storage = `${mb(q.usage ?? 0)} used of ${mb(q.quota ?? 0)}`; paintDbg(); }).catch(() => {});
+  document.addEventListener('sci-log', (e) => dbgLog(e.detail.text, e.detail.heap));
+  window.addEventListener('error', (e) => dbgErr('page', Object.assign(new Error(e.message), { stack: e.error?.stack ?? `${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}` })));
+  window.addEventListener('unhandledrejection', (e) => dbgErr('page (promise)', e.reason));
+  window.addEventListener('pagehide', () => dbgLog('pagehide (the page is being left, reloaded or put away)'));
+  document.addEventListener('visibilitychange', () => dbgLog(`page is ${document.visibilityState}`));
+  $('dbgCopy').onclick = async () => {
+    const text = $('dbgText').value;
+    try { await navigator.clipboard.writeText(text); $('dbgMsg').textContent = 'Copied. Paste it into your message.'; }
+    catch { $('dbgText').focus(); $('dbgText').select(); $('dbgMsg').textContent = document.execCommand?.('copy') ? 'Copied. Paste it into your message.' : 'Select the text and copy it by hand.'; }
+  };
+  $('dbgClear').onclick = () => { DBG.lines.length = 0; DBG.prev = null; DBG.errors = 0; try { sessionStorage.removeItem(DBG_KEY); } catch { /* ignore */ } dbgLog('log cleared'); };
+  $('dbgCheck').onclick = async () => {
+    $('dbgMsg').textContent = 'Checking...';
+    const step = async (name, fn) => { const t0 = performance.now(); try { const r = await fn(); dbgLog(`self-check ${name}: ok${r ? ' (' + r + ')' : ''} in ${Math.round(performance.now() - t0)} ms`); } catch (e) { dbgErr(`self-check ${name}`, e); } };
+    await step('engine answers', async () => { await api('/api/status'); });
+    await step('read a file in slices', async () => { const b = new Blob([new Uint8Array(1 << 20)]); const x = await b.slice(1000, 1010).arrayBuffer(); if (x.byteLength !== 10) throw new Error('wrong length'); });
+    await step('storage estimate', async () => { const q = await navigator.storage.estimate(); return `${mb(q.usage)} of ${mb(q.quota)}`; });
+    $('dbgMsg').textContent = 'Done. Copy the report below.';
+  };
+  dbgLog(`page loaded${DEBUG ? ' (debug page)' : ''}`);
+}
+
 async function api(path, body) {
-  const r = await fetch(path, { method: 'POST', headers: { 'x-requested-with': 'sci', 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-  const j = await r.json().catch(() => ({ error: r.statusText }));
-  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { code: j.code, params: j.params });
+  const quiet = path === '/api/status' || path === '/api/ping';
+  const t0 = performance.now();
+  if (!quiet) dbgLog(`api ${path} ...`);
+  let r, j;
+  try {
+    r = await fetch(path, { method: 'POST', headers: { 'x-requested-with': 'sci', 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+    j = await r.json().catch(() => ({ error: r.statusText }));
+  } catch (e) { dbgErr(`api ${path}`, e); throw e; }
+  const ms = Math.round(performance.now() - t0);
+  if (!r.ok) {
+    const err = Object.assign(new Error(j.error || r.statusText), { code: j.code, params: j.params });
+    if (j.stack) err.stack = j.stack; if (j.name) err.name = j.name;
+    dbgLog(`api ${path} FAILED after ${ms} ms (HTTP ${r.status})`); dbgErr(`api ${path}`, err);
+    throw err;
+  }
+  if (!quiet) dbgLog(`api ${path} ok in ${ms} ms`);
+  for (const x of j.results ?? []) if (x && x.ok === false && x.stack) dbgErr(`api ${path} (one export)`, Object.assign(new Error(x.error), { code: x.code, stack: x.stack }));
   return j;
 }
 function h(tag, props = {}, ...kids) {
@@ -268,6 +373,7 @@ function applyStatic() {
   const l = langOf(S.lang);
   document.documentElement.lang = l.locale; document.documentElement.dir = l.rtl ? 'rtl' : 'ltr';
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-ph]')) el.placeholder = t(el.dataset.i18nPh);
   for (const el of document.querySelectorAll('[data-i18n-html]')) el.innerHTML = t(el.dataset.i18nHtml); // texts of this program only, never user data
   $('bShow').textContent = t(isHidden($('bkey')) ? 'step1.show' : 'step1.hide');
   $('langFlag').innerHTML = globalThis.FLAGS[S.lang]; $('langBtn').title = `${t('lang.title')}: ${l.name}`;
@@ -515,7 +621,49 @@ function linkSameChat(it) {
   if (!other) return;
   Object.assign(it, { mode: other.mode, chatId: other.chatId, name: other.name, phone: other.phone, me: it.me || other.me, mergedWith: other.fileName, mapping: { ...other.mapping } });
 }
-const chatLabel = (c) => t('card.chatLabel', { name: (c.type === 'self' ? t('card.noteToSelf') : visible(c.name)) + (c.e164 && c.type !== 'self' ? ' (' + c.e164 + ')' : ''), n: c.messageCount });
+const chatName = (c) => (c.type === 'self' ? t('card.noteToSelf') : visible(c.name));
+const chatLabel = (c) => t('card.chatLabel', { name: chatName(c) + (c.e164 && c.type !== 'self' && c.name !== c.e164 ? ' (' + c.e164 + ')' : ''), n: c.messageCount });
+
+// ---------- searching the chats of the backup (a real account can have hundreds) ----------
+const fold = (s) => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const digitsOf = (s) => String(s ?? '').replace(/\D/g, '');
+const SEARCH_FROM = 8; // below this many chats a search field would only be clutter
+function matchesQuery(c, q) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold(c.type === 'self' ? t('card.noteToSelf') + ' ' + c.name : c.name) + ' ' + fold(c.e164) + ' ' + (c.members ?? []).map((m) => fold(m.name)).join(' ');
+  const qd = digitsOf(q);
+  return words.every((w) => hay.includes(w)) || (qd.length >= 3 && digitsOf(c.e164).includes(qd));
+}
+/** The chats to offer: those matching the search (chats without any name only when searching), the chosen one always, most active first. */
+function offered(chats, q, keepId, starId) {
+  const searching = !!q.trim();
+  const list = chats.filter((c) => String(c.chatId) === String(keepId) || String(c.chatId) === String(starId) || ((searching || !c.unnamed) && matchesQuery(c, q)));
+  const hidden = searching ? 0 : chats.filter((c) => c.unnamed && String(c.chatId) !== String(keepId) && String(c.chatId) !== String(starId)).length;
+  list.sort((a, b) => (String(b.chatId) === String(starId)) - (String(a.chatId) === String(starId)) || b.messageCount - a.messageCount || chatName(a).localeCompare(chatName(b)));
+  return { list, hidden };
+}
+/** A search field above a chat drop-down. Typing only refills the drop-down (the card is not rebuilt, so the field keeps focus). */
+function chatPick(it, chats, placeholder, onPick) {
+  const sel = h('select', { onchange: onPick }), info = h('div', { class: 'small' });
+  const refresh = () => {
+    const { list, hidden } = offered(chats, it.q ?? '', it.chatId, it.suggestion?.chatId);
+    sel.replaceChildren(h('option', { value: '' }, placeholder),
+      ...list.map((x) => h('option', { value: x.chatId, selected: String(x.chatId) === String(it.chatId) }, (String(x.chatId) === String(it.suggestion?.chatId) ? '★ ' : '') + chatLabel(x))));
+    info.textContent = !list.length ? t('card.noMatch') : hidden ? t('card.hiddenUnnamed', { n: hidden }) : '';
+    info.hidden = !info.textContent;
+  };
+  const search = chats.length >= SEARCH_FROM ? h('input', { type: 'search', dir: 'auto', value: it.q ?? '', placeholder: t('card.search'), autocomplete: 'off', spellcheck: false,
+    oninput: (e) => { it.q = e.target.value; refresh(); } }) : null;
+  refresh();
+  return h('div', { class: 'pick' }, search, sel, info);
+}
+/** An existing chat in the backup that already has this phone number (a new chat for it would be refused). */
+function clashOf(it) {
+  const d = digitsOf(it.phone);
+  if (!String(it.phone ?? '').trim().startsWith('+') || d.length < 8) return null;
+  return (S.backup?.chats ?? []).find((c) => c.type === 'contact' && c.e164 && digitsOf(c.e164) === d) ?? null;
+}
 
 /** A password-protected export: ask for the password (it is only sent to the local program, never stored). */
 function lockedCard(it) {
@@ -560,9 +708,15 @@ function render() {
         !it.me ? h('option', { value: '' }, t('card.choose')) : null,
         it.senders.map((s) => h('option', { value: s, selected: s === it.me }, visible(s, t('card.meBlank')))));
       c.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'small' }, t('card.me')), meSel));
-      const sel = h('select', { onchange: (e) => { it.chatId = e.target.value; it.mode = 'existing'; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); loadMapping(it); } },
-        h('option', { value: '' }, it.isGroup ? t('card.chooseGroup') : t('card.chooseChat')),
-        chats.map((x) => h('option', { value: x.chatId, selected: String(x.chatId) === String(it.chatId) }, (String(x.chatId) === String(it.suggestion?.chatId) ? '★ ' : '') + chatLabel(x))));
+      const sel = chatPick(it, chats, it.isGroup ? t('card.chooseGroup') : t('card.chooseChat'),
+        (e) => { it.chatId = e.target.value; it.mode = 'existing'; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); loadMapping(it); });
+      const clashBox = h('div', { class: 'small' });
+      const showClash = () => {
+        const hit = it.mode === 'new' ? clashOf(it) : null;
+        clashBox.replaceChildren(...(hit ? [h('div', { class: 'msg warn' }, t('card.clash', { name: chatName(hit) }), ' ',
+          h('button', { class: 'link', onclick: () => { it.mode = 'existing'; it.chatId = hit.chatId; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); } }, t('card.useClash')))] : []));
+      };
+      showClash();
       const sug = it.suggestion && String(it.suggestion.chatId) === String(it.chatId)
         ? h('span', { class: 'badge ' + (it.suggestion.reason === 'partial' ? 'weak' : 'strong') }, t('card.suggested', { why: why(it.suggestion.reason, it.suggestion.detail, it.isGroup) })) : null;
       const radio = (mode) => h('input', { type: 'radio', name: 'm' + it.id, checked: it.mode === mode, onchange: () => { it.mode = mode; render(); schedulePlan(); } });
@@ -585,7 +739,8 @@ function render() {
         h('div', { class: 'opt' }, radio('new'), h('div', { class: 'body' }, h('div', {}, t('card.createNew')),
           it.mode === 'new' ? h('div', { class: 'grid2' },
             h('input', { type: 'text', dir: 'auto', value: it.name, placeholder: t('card.namePh'), oninput: (e) => { it.name = e.target.value; schedulePlan(); } }),
-            h('input', { type: 'text', dir: 'ltr', value: it.phone, placeholder: t('card.phonePh'), oninput: (e) => { it.phone = e.target.value; schedulePlan(); } })) : null,
+            h('input', { type: 'text', dir: 'ltr', value: it.phone, placeholder: t('card.phonePh'), oninput: (e) => { it.phone = e.target.value; showClash(); schedulePlan(); } })) : null,
+          it.mode === 'new' ? clashBox : null,
           it.mode === 'new' ? h('div', { class: 'small' }, t('card.newNote')) : null))));
       if (it.mergedWith) c.append(h('div', { class: 'msg ok' }, t('card.merged', { other: it.mergedWith })));
       c.append(h('div', { class: 'preview', id: 'pv' + it.id }, ''));
@@ -599,12 +754,19 @@ function render() {
 const chatById = (id) => (S.backup?.chats ?? []).find((c) => String(c.chatId) === String(id));
 const mergesOn = () => S.merges.filter((m) => m.on);
 const mergeLabel = (c) => c ? visible(c.name) + (c.e164 ? ' (' + c.e164 + ')' : '') : '?';
+/** The two manual-merge drop-downs: contacts only, filtered by the search field (the chosen ones stay). */
+function fillMergeSelects() {
+  const people = (S.backup?.chats ?? []).filter((c) => c.type === 'contact');
+  for (const id of ['mgInto', 'mgFrom']) {
+    const sel = $(id), keep = sel.value, { list } = offered(people, $('mgQ').value, keep, null);
+    sel.replaceChildren(h('option', { value: '' }, '—'), ...list.map((c) => h('option', { value: c.chatId, selected: String(c.chatId) === keep }, mergeLabel(c) + ' · ' + c.messageCount)));
+  }
+}
 function renderMerge() {
   const card = $('cM'), list = $('mergeList');
   card.classList.toggle('off', !S.backup);
   list.replaceChildren();
   if (!S.backup) return;
-  const people = S.backup.chats.filter((c) => c.type === 'contact');
   if (!S.merges.length) list.append(h('p', { class: 'small' }, t('merge.none')));
   else list.append(h('p', { class: 'small' }, t('merge.found')));
   S.merges.forEach((m, i) => {
@@ -620,9 +782,9 @@ function renderMerge() {
         h('button', { class: 'link', onclick: () => { [m.from, m.into] = [m.into, m.from]; renderMerge(); schedulePlan(); } }, t('merge.swap')),
         h('button', { class: 'link', onclick: () => { S.merges.splice(i, 1); renderMerge(); schedulePlan(); } }, t('merge.remove')))));
   });
-  const fill = (sel) => { const keep = sel.value; sel.replaceChildren(h('option', { value: '' }, '—'), ...people.map((c) => h('option', { value: c.chatId, selected: String(c.chatId) === keep }, mergeLabel(c) + ' · ' + c.messageCount))); };
-  fill($('mgInto')); fill($('mgFrom'));
+  fillMergeSelects();
 }
+$('mgQ').oninput = fillMergeSelects;
 $('mgAdd').onclick = () => {
   const into = $('mgInto').value, from = $('mgFrom').value;
   if (!into || !from || into === from) return;
@@ -698,8 +860,8 @@ function saveBox() {
   const status = h('div', { class: 'small', style: 'margin-top:6px' });
   const progress = (done, total) => { status.textContent = t('web.saving', { pct: total ? Math.floor((done * 100) / total) : 0 }); };
   const run = (btn, fn, doneText) => async () => {
-    btn.disabled = true; progress(0, 0);
-    try { await fn(progress); status.textContent = t(doneText); } catch (e) { if (e?.name === 'AbortError') status.textContent = ''; else status.replaceChildren(note('bad', errText(e))); }
+    btn.disabled = true; progress(0, 0); dbgLog('save: start');
+    try { await fn(progress); status.textContent = t(doneText); dbgLog('save: done'); } catch (e) { if (e?.name === 'AbortError') { status.textContent = ''; dbgLog('save: cancelled'); } else { dbgErr('save', e); status.replaceChildren(note('bad', errText(e))); } }
     btn.disabled = false;
   };
   const zipBtn = h('button', { class: 'primary' }, t('web.saveZip'));

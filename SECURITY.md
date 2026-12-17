@@ -62,7 +62,9 @@ The browser version (static files, no server code) runs the same program inside 
 
 - **No upload, no storage.** The page's Content-Security-Policy is `default-src 'none'` with `connect-src 'none'`: the page and its
   worker cannot open any network connection, load third-party code or send beacons. There are no cookies, no `localStorage`, no
-  analytics. Chats, the backup and the recovery key exist only in the memory of the tab.
+  analytics. Chats, the backup and the recovery key exist only in the memory of the tab. The one exception is the debug log (at most 200
+  lines: steps, counts, timings and error texts with file names, chat names and phone numbers replaced; no message text, key or file
+  content) in the tab's `sessionStorage`, so that a report survives a reload; it is gone when the tab is closed or *Clear log* is pressed.
 - **Wiping.** Locking, the idle timeout (15 minutes) and `wipe` overwrite the byte arrays of the virtual file system and forget the
   keys; closing the tab discards everything. JavaScript cannot guarantee that no copy remains in memory the browser still holds, and
   the browser may swap memory to disk: use full-disk encryption.

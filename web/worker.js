@@ -16,11 +16,12 @@ const api = createApi({
   maxUploadBytes: 3 * 1024 ** 3,
   idleMinutes: 15,
   onLock: () => { __vfs.wipe(); post({ event: 'locked' }); },
+  log: (text) => post({ event: 'log', text, heap: self.performance?.memory?.usedJSHeapSize }), // stages for the debug report (counts only)
 });
 
 const post = (m) => self.postMessage(m);
 const json = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? x.toString() : x));
-const errorOf = (e) => ({ error: e?.message ?? String(e), code: e?.code, params: e?.params, notFound: !!e?.notFound });
+const errorOf = (e) => ({ error: e?.message ?? String(e), code: e?.code, params: e?.params, notFound: !!e?.notFound, name: e?.name, stack: e?.stack });
 
 /** An async iterable over a File's bytes (works in every browser, unlike `for await` over a ReadableStream). */
 async function* chunks(file) {

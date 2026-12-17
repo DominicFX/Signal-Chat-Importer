@@ -21,7 +21,8 @@ export const LOCALES = {
   de: {
     verified: true,
     attachment: /<Anhang: ([^>]+)>/,
-    call: /^(Sprachanruf|Videoanruf)\.\s*(.*)$/,
+    // "Stummgeschalteter Videoanruf. Fokusstatus": a call that a Focus mode silenced (the wording is from one report, other Focus texts may exist)
+    call: /^(?:Stummgeschaltete[rn]?\s+)?(Sprachanruf|Videoanruf)\.\s*(.*)$/,
     video: 'Videoanruf',
     deletedSelf: /^Du hast diese Nachricht gelöscht\.?$/,
     deletedOther: /^Diese Nachricht wurde gelöscht\.?$/,
@@ -33,7 +34,7 @@ export const LOCALES = {
     poll: { header: /^ABSTIMMUNG:\s*$/, option: /^OPTION: (.*) \((\d+)\s+Stimmen?\)\s*$/ },
     // "Beendet" = a call that was connected and then ended (an assumption: the export names no duration).
     accepted: /entgegengenommen|angenommen|beendet|dauer|\d+:\d{2}|\bmin\b|\bsek\b/,
-    missed: /keine antwort|verpasst|nicht beantwortet/,
+    missed: /keine antwort|verpasst|nicht beantwortet|fokus/,
     rejected: /abgelehnt|besetzt|nicht erreichbar|fehlgeschlagen/,
   },
   en: {

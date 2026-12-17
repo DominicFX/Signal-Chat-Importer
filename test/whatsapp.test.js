@@ -43,6 +43,16 @@ test('messages, multi-line, attachments, deleted, calls', () => {
   ]);
 });
 
+test('a call silenced by a Focus mode is a missed call, not a text from the partner', () => {
+  const r = parseChat([
+    `[25.10.26, 01:00:00] Anna: ${LRM}Stummgeschalteter Videoanruf. ${LRM}Fokusstatus`,
+    `[25.10.26, 01:01:00] Anna: Stummgeschalteter Sprachanruf. Fokusstatus`,
+    `[25.10.26, 01:02:00] Me: Hallo`,
+  ].join('\n'), { me: 'Me' });
+  assert.deepEqual(r.messages.map((m) => [m.kind, m.video, m.outgoing, m.callState]), [['call', true, false, 'MISSED'], ['call', false, false, 'MISSED'], ['text', undefined, true, undefined]]);
+  assert.deepEqual(r.warnings.filter((w) => /Unknown call/.test(w)), []);
+});
+
 test('timestamps are unique and ascending', () => {
   const r = parseChat(sample);
   for (let i = 1; i < r.messages.length; i++) assert.ok(r.messages[i].ts > r.messages[i - 1].ts);

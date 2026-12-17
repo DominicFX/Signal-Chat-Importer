@@ -142,6 +142,15 @@ function detectLocale(text) {
   return best;
 }
 
+/** A header whose date and time exist (31.02.26 or 25:00 would be moved to another day by the date arithmetic without a word). */
+function possibleDate(m) {
+  const day = Number(m[1]), month = Number(m[2]);
+  let year = Number(m[3]); if (m[3].length === 2) year += 2000;
+  const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6] ?? 0);
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return false;
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate(); // the last day of that month
+}
+
 /**
  * @param {string} text contents of _chat.txt
  * @param {{timeZone?: string, me?: string|null, locale?: string}} opts
@@ -153,8 +162,10 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
   const L = LOCALES[localeId];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const raw = []; // { m: header match, lines: string[] }
+  let impossible = 0; // lines that look like a header but hold a date or time that does not exist
   for (const line of lines) {
     const m = HEADER.exec(clean(line));
+    if (m && !possibleDate(m)) { impossible++; if (raw.length) raw[raw.length - 1].lines.push(line); continue; } // part of the previous message, not a message of its own
     if (m) raw.push({ m, lines: [m[7]] });
     else if (raw.length) raw[raw.length - 1].lines.push(line); // continuation line
     // lines before the first message are ignored
@@ -163,6 +174,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
   const warnings = [];
   let omittedMedia = 0;
   if (!raw.length) throw new UserError('noMessages');
+  if (impossible) warnings.push(`${impossible} line(s) look like the start of a message but hold a date or time that does not exist (for example 31.02.26) - they were taken as part of the message before.`);
   if (!L.verified) warnings.push(`The "${localeId}" export language is untested - please check the result carefully.`);
 
   const messages = [];
@@ -260,6 +272,7 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     }
   }
   if (!detectedMe) warnings.push('Could not tell which sender is "me" - please choose.');
+  if (me && !senders.includes(me)) warnings.push('The name given for "me" is not a sender of this export - every message counts as received. Use the name of one of the senders.');
 
   // Unique, ascending send times (Signal identifies messages by author + time). Sorting is stable, so messages with
   // the same time keep their file order. (A repeated hour after a clock change was already resolved above.)

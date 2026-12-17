@@ -1,6 +1,6 @@
 {
   "name": "signal-chat-importer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Move chats from other messengers (WhatsApp, more to come) into a local Signal backup",
   "type": "module",
   "private": true,

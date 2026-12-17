@@ -10,6 +10,7 @@ import { mergeTwins } from './twins.js';
 import { isLeftOut } from './content.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
+import { checkOutFolder } from './outfolder.js';
 import { loadValidator } from './validate.js';
 import { convertVoices } from './voice.js';
 import { ZipFS, openExport, openSourceExport } from './zipfs.js';
@@ -85,6 +86,7 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  */
 export async function runJobs(o) {
   const dryRun = !o.outDir;
+  if (o.outDir && o.snapshotDir) checkOutFolder(o.snapshotDir, o.outDir); // before any work: the original is never written to
   const log = (text) => { try { o.log?.(text); } catch { /* logging never breaks an import */ } }; // counts and stages only, never names or message text
   log(`${dryRun ? 'preview' : 'import'}: ${o.jobs.length} export(s), ${(o.merges ?? []).length} merge(s), ${(o.removals ?? []).length} removal(s)${o.rekey ? ', new key' : ''}`);
   // Debug page only (o.debug): more detail in the log - counts, the shape of lines that are not messages, times. Never a name or a text.

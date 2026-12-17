@@ -53,8 +53,8 @@ window. Other programs on your computer can reach a local port, so it is locked 
 
 The Electron window is additionally sandboxed: no Node.js in the page, context isolation, a private in-memory session,
 all permission requests denied, navigation to anything but the local page blocked, all other requests cancelled.
-**This was written but could not be run in the development environment (Electron does not start there).** It is
-unverified until someone runs `npm start`; please report problems.
+The window was started and used on macOS (Apple Silicon) with invented data. The hardening itself (sandbox, blocked navigation and
+permissions) was not tested beyond that; please report problems.
 
 ## The browser version
 

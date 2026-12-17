@@ -312,6 +312,7 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
     const file = fsx.resolve(m.file);
     if (!file) { warnings.push(`Attachment missing from export: ${m.file}`); return null; }
     const size = fsx.sizeOf?.(file) ?? 0;
+    if (size === 0 && fsx.sizeOf) { warnings.push(`Attachment is empty (0 bytes), left out: ${m.file}`); return null; } // an empty file would be a broken picture in Signal
     if (size >= 16 * 1048576) say(`media: about to read file no. ${seen.n + 1}, ${mb(size)} (${seen.n} done, ${mb(seen.bytes)} so far${stashStream && size >= streamFrom ? ', in pieces' : ''})`);
     const tFile = size >= 16 * 1048576 ? now() : 0;
     // A big file is encrypted piece by piece and written out at once (browser version): it is never in memory as a whole.
@@ -400,7 +401,7 @@ export function createDryRunFactory(exportDir) {
   // the import then rightly skipped).
   const contact = contactBody([{ given: 'x', family: '', phones: [], emails: [], organization: '' }]);
   const body = (m) => {
-    if (!fsx.has(m.file)) return null;
+    if (!fsx.has(m.file) || (fsx.sizeOf && fsx.sizeOf(fsx.resolve(m.file)) === 0)) return null; // missing or empty: the import leaves it out too
     return readCards(fsx, m.file) ? contact : enc.msg(11, [m.text ? textBody(m.rich ?? m.text) : null, enc.msg(3, [enc.msg(1, [])])]);
   };
   body.kindOf = (m) => (readCards(fsx, m.file) ? 'contact' : null);

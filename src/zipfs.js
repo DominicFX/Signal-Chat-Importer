@@ -241,7 +241,17 @@ export class DirFS {
     walk(this.root, '');
     return out;
   }
-  resolve(name) {
+  /** The file a name points to, with symlinks followed: a link inside the folder that points out of it is not part of the export (a real test read /etc/hosts this way). */
+  #stays(rel) {
+    if (rel === null) return null;
+    try {
+      this.realRoot ??= fs.realpathSync(this.root);
+      const real = fs.realpathSync(path.join(this.root, rel));
+      return real === this.realRoot || real.startsWith(this.realRoot + path.sep) ? rel : null;
+    } catch (e) { return e instanceof TypeError ? rel : null; } // no realpath (the browser's folders): the name check above is all there is
+  }
+  resolve(name) { return this.#stays(this.#resolveName(name)); }
+  #resolveName(name) {
     const direct = path.resolve(this.root, String(name));
     if (direct === this.root || !this.#inside(direct)) return null;
     const rel = (p) => path.relative(this.root, p).split(path.sep).join('/');

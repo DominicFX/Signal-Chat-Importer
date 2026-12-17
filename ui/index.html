@@ -754,7 +754,17 @@ function render() {
         h('div', { class: 'meta' }, `${it.source} · ${counts} · ${fmtDate(it.firstTs)} – ${fmtDate(it.lastTs)}`)),
       h('button', { class: 'link', onclick: async () => { await api('/api/exports/remove', { id: it.id }); S.items = S.items.filter((x) => x !== it); render(); schedulePlan(); } }, t('card.remove'))));
     if (it.include) {
-      const meSel = h('select', { onchange: (e) => { it.me = e.target.value; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); loadMapping(it); } },
+      const meSel = h('select', { onchange: async (e) => {
+        it.me = e.target.value; it.mapping = {}; it.mapHints = {};
+        try { // who "me" is decides who the partners are: group or one-to-one, the title, the suggested chat
+          const r = await api('/api/exports/settings', { id: it.id, me: it.me, tz: S.tz });
+          const wasGroup = it.isGroup;
+          Object.assign(it, r);
+          if (wasGroup !== it.isGroup) { it.chatId = ''; applyDefault(it); }
+          else if (!it.chatId && it.suggestion && it.mode === 'existing') it.chatId = it.suggestion.chatId;
+        } catch { /* keep the card as it is */ }
+        render(); schedulePlan(); loadMapping(it);
+      } },
         !it.me ? h('option', { value: '' }, t('card.choose')) : null,
         it.senders.map((s) => h('option', { value: s, selected: s === it.me }, visible(s, t('card.meBlank')))));
       c.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'small' }, t('card.me')), meSel));

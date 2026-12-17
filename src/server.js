@@ -9,7 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createApi } from './api.js';
 
 const uiDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
@@ -87,7 +87,10 @@ export function createServer(opts = {}) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Started directly (node src/server.js, npm run ui)? Node gives import.meta.url as a percent-encoded URL of the real file, argv[1] as typed:
+// a space, an umlaut or a symlink in the path made the two differ and the program started nothing and said nothing.
+const startedDirectly = (() => { try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } })();
+if (startedDirectly) {
   const s = createServer();
   s.start().then((u) => console.log(`UI running at:\n${u}\nOpen this link once in your browser (it works a single time). Press Ctrl+C to quit.`));
   process.on('SIGINT', () => { s.stop(); process.exit(0); });

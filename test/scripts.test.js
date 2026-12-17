@@ -146,11 +146,14 @@ test('attachment file names: other Unicode normalization and path tricks', () =>
   const decomposed = 'Фото-é.jpg', composed = 'Фото-é.jpg';
   fs.writeFileSync(path.join(dir, decomposed), 'x'); fs.writeFileSync(path.join(dir, '文件-ملف-फाइल.txt'), 'x');
   const fsx = openExport(dir);
-  assert.equal(fsx.resolve(composed), decomposed);
+  // macOS (APFS) finds a file under either spelling and the name it hands back may be the one that was asked for: compare the letters, not the bytes
+  const same = (x, y) => x !== null && x.normalize('NFC') === y.normalize('NFC');
+  assert.ok(same(fsx.resolve(composed), decomposed));
+  assert.ok(fs.existsSync(path.join(dir, fsx.resolve(composed))), 'and the name it gives opens the file');
   assert.equal(fsx.resolve('文件-ملف-फाइल.txt'), '文件-ملف-फाइल.txt');
   assert.equal(fsx.resolve('missing.jpg'), null);
   assert.equal(fsx.resolve('../../etc/passwd'), null);
-  assert.equal(fsx.resolve(path.join('..', path.basename(dir), decomposed)), decomposed); // stays inside after resolving
+  assert.ok(same(fsx.resolve(path.join('..', path.basename(dir), decomposed)), decomposed)); // stays inside after resolving
 });
 
 test('uploaded ZIP names keep their letters in every script, unsafe characters go', () => {

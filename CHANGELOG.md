@@ -1,10 +1,32 @@
 # Changelog
 
+## 1.0.1
+
+A test of 1.0.0 on macOS (Apple Silicon, Node 26, invented data) found these. Every fix has a test that fails without it.
+
+- **The original backup is never written to.** An output folder that was the backup folder, its parent or a folder inside it (also through a symlink) made the program write a second snapshot and new media files into the original. It now stops before any work with a message in all 11 languages.
+- **`npm run ui` starts when the path has a space, an umlaut or a symlink.** It used to start nothing and say nothing (the check of "was this file started directly" compared a percent-encoded URL with the path as typed). `npm start` was not affected.
+- **A card that looked like a group chat turns into a one-to-one chat when you choose who "me" is.** If "me" could not be told from the export, both senders counted as partners and the card said "group chat" and stayed so; the import was blocked. The settings answer now carries group status, title and the suggested chat, and the card takes them over.
+- **Command line:** `--chat` without a value no longer writes into chat 1 (Note to Self), and `--chat=abc` or any option that needs a value without one say so. A missing backup folder, a file instead of a folder, a missing export or key file and a missing working folder give a plain message instead of a Node error. The arguments are checked before the recovery key is asked for.
+- **Path fields (interface):** quotes around a path, spaces at the ends and a leading `~` are understood; a relative path is refused with a message (it would depend on where the program was started; the Finder starts it in "/").
+- **A symlink inside an export folder that points out of it is not read** as an attachment (a file outside the folder could be imported this way). A link that stays inside the folder still works.
+- **Empty attachments (0 bytes)** are left out with a warning, in the preview as in the import.
+- **A name for "me" that is not a sender of the export** (command line `--me=...`) now gives a warning; before, every message silently counted as received.
+- **Impossible dates or times in a header line** (31.02.26, 24:00:00, 00.00.26) no longer shift silently to another day: such a line is taken as part of the message before, with a warning.
+- **Test:** the Unicode file name test no longer assumes Linux behaviour (macOS finds a file under both spellings of an umlaut), so `npm test` passes on macOS.
+- **Documentation:** the working file of the voice conversion lives in the system temp folder on macOS (no RAM disk there); macOS is now described as tested with invented data, Windows as unverified; the first `npm start` downloads Electron; npm 11 prints a notice for the install scripts of `esbuild` and `ffmpeg-static`.
+
+Found and **not changed** (they are in the README under known limitations):
+- Memory of the desktop and command line version with very big videos (measured: 300 MB video 2.5 GB, 1 GB video 5.6 GB). The new media are held in memory until the result is written; a streaming version is a larger change than a patch release.
+- A text that ends with a placeholder word ("Ich habe das Bild weggelassen" becomes "Ich habe das"): the phrases are from memory and the rule cannot tell them apart without a real sample with the invisible marks.
+- A system line with ": " in it gets a phantom sender, and a re-import with another time zone doubles the messages (no warning).
+- "Abgelehnter Videoanruf" without a full stop is read as text: unknown whether real exports look like that.
+
 ## 1.0.0
 
 The first stable release. The program is the one of 0.13.6; this version changes only how it presents itself.
 
-- The "Experimental" label is gone from the interface (all 11 languages), the README and the landing page (the badge says 1.0 now). The advice stays: try it with a test account or a spare device first, because restoring a backup normally replaces the whole Signal state of that device, and Signal's backup format is not officially documented and may change with any update.
+- The "Experimental" label is gone from the interface (all 11 languages), the README and the landing page (the badge says 1.0 now). A plain note stays in the README: restoring a backup normally replaces the whole Signal state of that device, and Signal's backup format is not officially documented and may change with any update.
 - What 1.0 stands for: WhatsApp (iPhone) and Telegram Desktop exports go into a local Signal backup, as a desktop program, a command line tool and a browser version that uploads nothing; text, pictures, videos, voice messages, stickers, calls, polls and contacts; several exports of one chat merge into one without doubles; the two versions of a picture or video that WhatsApp sends in HD are joined; a debug report explains every step in numbers.
 - Known limits, unchanged: a WhatsApp text export does not say what a message answered or who reacted to it, so replies and reactions cannot be imported from it; omitted media ("Bild weggelassen") stays a missing file. The joining of two versions of a video (0.13.6) is tested with generated files; if a pair of videos is still doubled, the debug report names the reason.
 

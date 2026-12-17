@@ -10,9 +10,8 @@ and your original backup is never modified.
 > Latin, Cyrillic, Chinese and Arabic script, media, stickers, voice messages, calls, polls, a group, edited and deleted
 > messages) was **restored in the Signal app on a test device and exported again by Signal: 6,531 of 6,536 messages came
 > back field for field identical**, none were missing (the five differences are described below and were fixed or
-> documented afterwards). Always test with a spare device or test account first, because
-> restoring a backup normally replaces the whole Signal state on that device. Signal's backup format is not officially
-> documented and may change with any update.
+> documented afterwards). Restoring a backup normally replaces the whole Signal state on that device. Signal's backup
+> format is not officially documented and may change with any update.
 >
 > Unofficial. Not affiliated with, endorsed by, or sponsored by Signal, Meta (WhatsApp) or Telegram.
 
@@ -109,6 +108,10 @@ npm start        # desktop window (Electron)
 npm run ui       # alternatively: UI in your browser, the link is printed in the terminal
 ```
 
+The first `npm start` downloads the Electron program files (a minute, internet needed). `npm install` may print "install scripts not yet covered by
+allowScripts" (npm 11) for `esbuild` and `ffmpeg-static`; in a macOS test `ffmpeg-static` still came with its program. With `npm ci --ignore-scripts`
+the ffmpeg program is missing and voice messages stay Ogg/Opus (the program then says so).
+
 In the UI:
 
 1. **Signal backup** - drop the `SignalBackups` folder (or a ZIP of it) on the window or paste its path, enter the
@@ -124,6 +127,7 @@ In the UI:
    then a **similar name** (shown as "please check"). Nothing is chosen for you blindly - you can always change it.
 3. **Create the new backup** - choose an output folder and click *Create backup*.
    The result is a `SignalBackups` folder inside it; restore *that folder* in Signal.
+   Restoring it in Signal normally **replaces the whole Signal state on that device** with the content of this backup.
 
 **Several exports of the same chat** (for example backups made on different days, one of them missing a few days):
 drop them all. Exports of the same person or group are recognized and get the same target, so they are **merged** into
@@ -288,8 +292,10 @@ only one contact card per message (see the table).
 - Whether WhatsApp formats `*bold*` when it is written directly next to Chinese or Japanese characters (no spaces) is not
   known to me; the same rule as for other scripts is used (no formatting inside a word), so such text stays as typed.
 - Voice messages need ffmpeg (installed via `ffmpeg-static`, otherwise `ffmpeg` must be on your `PATH`).
-  Without it they stay Ogg/Opus, which iOS probably cannot play. Converting needs one short-lived plain working file
-  (RAM disk or the folder you choose); switch conversion off to avoid it.
+  Without it they stay Ogg/Opus, which iOS probably cannot play. Converting needs one short-lived plain working file:
+  in the folder you choose (`--work-dir`), otherwise on a RAM disk where the system has one (Linux: `/dev/shm`), otherwise in the
+  system's temp folder (macOS has no RAM disk, so it is the temp folder there; the interface says "system folder"). The file is overwritten
+  before it is deleted, which on APFS and on SSDs does not guarantee that nothing remains; switch conversion off to avoid the file.
 - Telegram: reactions (a heart under a message, ...) are **not imported**: the export lists only the emoji and a count, not
   who reacted, so they cannot be placed correctly; the program reports how many were skipped.
 - Telegram: the export is read from Telegram Desktop's HTML output only. The viewer encryption ("TGX1") is implemented from
@@ -305,11 +311,25 @@ only one contact card per message (see the table).
   may be imported as text lines - the export format for them is guessed.
 - Merging duplicate chats: not restored in the real Signal app; the removed chat's contact stays, and quotes/reactions in moved messages keep pointing at it. If the person later joins Signal with the same number, whether Signal links the new account to an imported number-only chat is **untested**.
 - Name suggestions are only hints: first names or similar names can belong to different people. Check before importing.
-- The Electron desktop window, including its hardening (sandbox, blocked navigation and permissions), could not be
-  tested in the development environment (the UI itself was tested in a browser, including drag & drop of ZIP
-  exports). Please report problems.
-- The security measures are tested on Linux only (automated tests plus an end-to-end check that no plaintext of a
-  test chat is left in the temp folders). Windows and macOS are unverified.
+- The Electron desktop window: on macOS (Apple Silicon, `npm start`) it was started and used with invented data. **Not tested:**
+  dragging a folder onto the window, the "Browse..." dialogs, a built `.app` (there is none; Gatekeeper would
+  probably warn about an unsigned one) and the window's hardening (sandbox, blocked navigation and permissions) beyond starting it.
+  Please report problems.
+- The security measures were tested on Linux (automated tests plus an end-to-end check that no plaintext of a
+  test chat is left in the temp folders) and, with invented data, on macOS (no leftovers in the temp folder or in the application folder
+  after the runs). Windows is unverified.
+- **Memory (desktop and command line).** The new, already encrypted media are kept in memory until the result is written (the browser version
+  spools them to the browser's disk). A test on macOS with invented data: a 300 MB video in a 20,000-message export peaked at 2.5 GB,
+  a 1 GB video at 5.6 GB (`time -l`). Plan for several times the size of your biggest video; a 2 GB video on a computer with 16 GB is
+  likely to be a problem (extrapolated, not measured).
+- **Same time zone for repeated imports.** Messages are recognized as already imported by sender and second. An import of the same chat with
+  another time zone shifts every time, so the overlap is not recognized and messages are doubled. The program does not warn about this.
+- **Placeholder words at the end of a text.** An export without media writes "Bild weggelassen" (and the like) after a caption. The rule that removes it
+  cannot tell it from a normal text that ends with the same words ("Ich habe das Bild weggelassen" becomes "Ich habe das"). The phrases come
+  from memory (see above).
+- **System lines that contain ": ".** A system line without a sender that holds a colon and a space (for example a changed group name
+  "Urlaub: Spanien") is read as a message from a sender named by the words before it. That can confuse the automatic "me" detection;
+  choose "me" yourself if the card does not offer the right name.
 - Built against libsignal 0.109.3 and Signal 8.30. See [CHANGELOG.md](CHANGELOG.md) for what changed between versions.
 
 ## How it works

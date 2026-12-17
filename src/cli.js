@@ -57,8 +57,24 @@ async function getExportPassword() {
   return fromEnv || askHidden('Password of the export (not shown): ', 'This export is password protected (use EXPORT_PASSWORD or --export-password-file, or run in a terminal).');
 }
 
+/** Options that need a value (--chat=2). Without one the parser says `true`, which once became chat 1 (Note to Self) through BigInt(true). */
+const VALUE_OPTIONS = ['backup', 'export', 'chat', 'out', 'source', 'me', 'tz', 'stickers', 'skip', 'work-dir', 'key-file', 'export-password-file'];
+function checkArgs() {
+  for (const k of VALUE_OPTIONS) if (opt[k] === true) throw new Error(`--${k} needs a value (--${k}=...).`);
+  if (opt.chat !== undefined && !/^\d+$/.test(String(opt.chat))) throw new Error(`--chat must be a chat number as printed by "list" (got "${opt.chat}").`);
+  if (opt.backup !== undefined) {
+    const b = path.resolve(String(opt.backup));
+    if (!fs.existsSync(b)) throw new Error(`Backup folder not found: ${b}`);
+    if (!fs.statSync(b).isDirectory()) throw new Error(`Not a folder: ${b} (give the SignalBackups folder).`);
+  }
+  if (cmd === 'import' && opt.export !== undefined && !fs.existsSync(path.resolve(String(opt.export)))) throw new Error(`Export not found: ${path.resolve(String(opt.export))}`);
+  for (const k of ['key-file', 'export-password-file']) if (opt[k] !== undefined && !fs.existsSync(path.resolve(String(opt[k])))) throw new Error(`File not found (--${k}): ${path.resolve(String(opt[k]))}`);
+  if (opt['work-dir'] !== undefined && !fs.existsSync(path.resolve(String(opt['work-dir'])))) throw new Error(`Working folder not found (--work-dir): ${path.resolve(String(opt['work-dir']))}`);
+}
+
 async function main() {
   if (!opt.backup || !['list', 'import'].includes(cmd)) { console.log(usage); process.exit(1); }
+  checkArgs();
   const key = await getKey();
   const snaps = findSnapshots(path.resolve(opt.backup));
   if (!snaps.length) throw new Error('No Signal backup (folder with main + metadata) found.');

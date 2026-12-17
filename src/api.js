@@ -78,15 +78,18 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     members: c.recipient?.members?.map((m) => ({ id: m.id, name: m.name, e164: m.e164 })),
   }));
 
+  /** What the card needs besides the counts: the suggested Signal chat for what the export says about its chat partner, and the starting values of a new chat. */
+  const targetOf = (info) => {
+    const sug = !session ? null : info.isGroup ? suggestGroup(info.groupName ?? info.title, session.summary.chats)
+      : suggestTarget({ phones: info.phones, names: info.names }, session.summary.chats);
+    return {
+      suggestion: sug ? { chatId: sug.chatId, reason: sug.reason, label: sug.label, detail: sug.detail ?? null } : null,
+      defaults: { name: info.title, phone: info.phones[0] ?? '' },
+    };
+  };
   const view = (e) => {
     if (!e.info) return { id: e.id, fileName: e.fileName, needsPassword: true }; // a password-protected export that is not unlocked yet
-    const sug = !session ? null : e.info.isGroup ? suggestGroup(e.info.groupName ?? e.info.title, session.summary.chats)
-      : suggestTarget({ phones: e.info.phones, names: e.info.names }, session.summary.chats);
-    return {
-      id: e.id, fileName: e.fileName, ...e.info,
-      suggestion: sug ? { chatId: sug.chatId, reason: sug.reason, label: sug.label, detail: sug.detail ?? null } : null,
-      defaults: { name: e.info.title, phone: e.info.phones[0] ?? '' },
-    };
+    return { id: e.id, fileName: e.fileName, ...e.info, ...targetOf(e.info) };
   };
 
   /** Load (and cache) an export with the user's current "who am I" and time-zone settings. */
@@ -114,10 +117,23 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
   };
   const unlocked = (e) => { if (!e?.info) throw new UserError(e ? 'exportPassword' : 'exportNotFound'); return e; };
 
+  /**
+   * A path typed or pasted into a field. Quotes around it (a path dragged into a terminal), spaces at the ends and a leading ~ are understood;
+   * a relative path is refused: it would depend on where the program was started (the Finder starts it in "/").
+   */
+  const fullPath = (p) => {
+    let v = String(p ?? '').trim();
+    const quoted = v.match(/^(["'\u201c\u2018])(.*)(["'\u201d\u2019])$/);
+    if (quoted) v = quoted[2].trim();
+    if (v === '~' || v.startsWith('~/')) v = path.join(globalThis.process?.env?.HOME || globalThis.process?.env?.USERPROFILE || '', v.slice(1));
+    if (!path.isAbsolute(v)) throw new UserError('pathNotAbsolute');
+    return path.resolve(v);
+  };
+
   /** A dropped path may be an export (ZIP or folder) or a folder that contains several export ZIPs. */
   const expandPath = (p) => {
     if (typeof p === 'string' && p.startsWith('upload:')) { if (!uploads.has(p)) throw new UserError('exportRemoved'); return [p]; }
-    const abs = path.resolve(p);
+    const abs = fullPath(p);
     if (!fs.existsSync(abs)) throw new UserError('notFound', { path: abs });
     if (fs.statSync(abs).isDirectory() && !SOURCES.some((s) => (s.markers ?? [s.marker]).some((m) => fs.existsSync(path.join(abs, m))))) {
       const zips = fs.readdirSync(abs).filter((f) => f.toLowerCase().endsWith('.zip')).map((f) => path.join(abs, f));
@@ -166,7 +182,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/backup'({ path: p, key }) {
       if (!p || !key) throw new UserError('needBackupAndKey');
       const upload = typeof p === 'string' && p.startsWith('upload:');
-      let root = upload ? p : path.resolve(p);
+      let root = upload ? p : fullPath(p);
       if (upload || root.toLowerCase().endsWith('.zip')) { // a zipped backup (still encrypted): unpack once into a private temp folder
         const dest = path.join(getTmp(), 'backup'); rmrf(dest); fs.mkdirSync(dest);
         if (upload) { const z = ZipFS.fromSource(scratch.source(p.slice(7))); await extractZip(z, dest); } else await extractZip(root, dest);
@@ -205,7 +221,12 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/exports/settings'({ id, me, tz }) {
       const e = unlocked(exports.get(String(id)));
       const { info } = describeExport(e.prep.source, e.prep.dir, e.fileName, { me: me || null, timeZone: checkTimeZone(tz || 'Europe/Berlin') });
-      return { counts: info.counts, firstTs: info.firstTs, lastTs: info.lastTs, me: info.me, warnings: info.warnings };
+      // Who "me" is decides who the partners are, so also whether this is a group: a card whose "me" could not be told starts as a group
+      // and must turn into a one-to-one chat once the user says who they are (a real test: the card stayed "group chat" and the import was blocked).
+      return {
+        counts: info.counts, firstTs: info.firstTs, lastTs: info.lastTs, me: info.me, warnings: info.warnings,
+        title: info.title, isGroup: info.isGroup, groupName: info.groupName, partners: info.partners, names: info.names, phones: info.phones, ...targetOf(info),
+      };
     },
     async '/api/exports/members'({ id, chatId, me }) {
       const e = exports.get(String(id));
@@ -258,7 +279,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/import'({ jobs, merges, removals, rekey, outPath, debug }) {
       if (!session) throw new UserError('openBackupFirst');
       if (!outPath) throw new UserError('needOutputFolder');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: timedJobs(jobs, debug), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, debug: debugOf(debug), stash, stashStream, voiceConverter, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: timedJobs(jobs, debug), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: fullPath(outPath), log: note, debug: debugOf(debug), stash, stashStream, voiceConverter, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
     },
   };
 

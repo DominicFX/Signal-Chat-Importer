@@ -13,6 +13,9 @@ const GRID = 24; // thumbnail of GRID x GRID grey values
 // decides whether two files are one picture, so the windows can be generous.
 const WINDOW_IMAGE_MS = 120000;
 const WINDOW_VIDEO_MS = 300000;
+// Two versions of a video that are only a few percent apart in size (a real chat: 1.2 and 1.3 MB, 1.4 and 1.6 MB, sent 5 and 13 s apart) count
+// as twins when they follow each other this closely; further apart a video must be a fifth bigger.
+const VIDEO_CLOSE_MS = 60000;
 
 /**
  * The grey thumbnail from the START of a JPEG file only (a progressive file holds the whole first scan there), or null if the start
@@ -186,12 +189,19 @@ const sameThumb = (d) => d.mean <= 4 && d.p90 <= 12;
 export async function judgeTwins(a, b, opts = {}) {
   if (!a || !b || a.type !== b.type) return { twins: false, why: 'kind' };
   const hi = Math.max(a.bytes, b.bytes), lo = Math.min(a.bytes, b.bytes);
-  if (!lo || hi / lo < (a.type === 'video' ? 1.2 : 1.1)) return { twins: false, why: 'size' }; // two files of one size are two pictures
+  const video = a.type === 'video', closeVideos = video && (opts.gapMs ?? Infinity) <= VIDEO_CLOSE_MS;
+  // what the debug report says about a pair of videos that was not joined (numbers only)
+  const detail = async (why, ia, ib) => {
+    if (!video) return { twins: false, why };
+    if (!ia && opts.turnedCheck) [ia, ib] = await Promise.all([a.info(), b.info()]).catch(() => [null, null]);
+    return { twins: false, why, bytes: [a.bytes, b.bytes], dims: ia && ib ? [ia.w, ia.h, ib.w, ib.h] : undefined, seconds: ia && ib ? [ia.seconds, ib.seconds] : undefined };
+  };
+  if (!lo || hi / lo < (video ? (closeVideos ? 1.05 : 1.2) : 1.1)) return detail('size'); // two files of one size are two pictures
   const [ia, ib] = await Promise.all([a.info(), b.info()]);
   if (!ia || !ib) return { twins: false, why: 'unreadable' };
-  if (a.type === 'video') {
-    if (!sameShape(ia, ib)) return { twins: false, why: 'shape' };
-    if (!(ia.seconds > 0 && ib.seconds > 0 && Math.abs(ia.seconds - ib.seconds) <= 0.35)) return { twins: false, why: 'length' };
+  if (video) {
+    if (!sameShape(ia, ib)) return detail('shape', ia, ib);
+    if (!(ia.seconds > 0 && ib.seconds > 0 && Math.abs(ia.seconds - ib.seconds) <= 0.35)) return detail('length', ia, ib);
     return { twins: true };
   }
   if (!sameShape(ia, ib)) {
@@ -219,13 +229,14 @@ export const areTwins = async (a, b) => (await judgeTwins(a, b)).twins;
  * @param {object[]} messages the messages of an export, in order
  * @param {(m: object) => object | null} probe what the file of an attachment message looks like (media.js), null if unknown
  * @returns {Promise<{ messages: object[], merged: number, dropped: object[], rejected: object, near: object[] }>}
- *   `rejected` counts the pairs that were compared and not joined, by reason; `near` are the closest misses (numbers only), for the debug report
+ *   `rejected` counts the pairs that were compared and not joined, by reason; `near` are the closest misses (numbers only), for the debug report;
+ *   `nearVideo` are the pairs of videos closest in time that were not joined (reason, sizes, shapes, lengths)
  */
 export async function mergeTwins(messages, probe, opts = {}) {
   const idx = [];
   messages.forEach((m, i) => { if (m.kind === 'attachment' && m.file && !m.voice && !m.gif) idx.push(i); });
   const dropped = new Set(), kept = new Map(); // index -> message that replaces it
-  const rejected = {}, near = [];
+  const rejected = {}, near = [], nearVideo = [];
   for (let a = 0; a < idx.length; a++) {
     const i = idx[a];
     if (dropped.has(i)) continue;
@@ -241,10 +252,11 @@ export async function mergeTwins(messages, probe, opts = {}) {
       if (ti && tj && ti !== tj) continue; // two captions: two messages
       const pj = probe(mj);
       if (!pj || pj.type !== pi.type) continue;
-      const r = await judgeTwins(pi, pj, opts);
+      const r = await judgeTwins(pi, pj, { ...opts, gapMs: mj.ts - mi.ts });
       if (!r.twins) {
         rejected[r.why] = (rejected[r.why] ?? 0) + 1;
         if (r.why === 'content' && r.diff) { near.push({ ...r.diff, dims: r.dims, bytes: r.bytes, gap: (mj.ts - mi.ts) / 1000 }); near.sort((x, y) => x.mean - y.mean); near.length = Math.min(near.length, 5); }
+        if (pi.type === 'video') { nearVideo.push({ why: r.why, gap: (mj.ts - mi.ts) / 1000, bytes: r.bytes, dims: r.dims, seconds: r.seconds }); nearVideo.sort((x, y) => x.gap - y.gap); nearVideo.length = Math.min(nearVideo.length, 6); }
         continue;
       }
       const bigger = pj.bytes > pi.bytes ? mj : mi;
@@ -254,6 +266,6 @@ export async function mergeTwins(messages, probe, opts = {}) {
       break;
     }
   }
-  if (!dropped.size) return { messages, merged: 0, dropped: [], rejected, near };
-  return { messages: messages.flatMap((m, i) => (dropped.has(i) ? [] : [kept.get(i) ?? m])), merged: dropped.size, dropped: [...dropped].map((i) => messages[i]), rejected, near };
+  if (!dropped.size) return { messages, merged: 0, dropped: [], rejected, near, nearVideo };
+  return { messages: messages.flatMap((m, i) => (dropped.has(i) ? [] : [kept.get(i) ?? m])), merged: dropped.size, dropped: [...dropped].map((i) => messages[i]), rejected, near, nearVideo };
 }

@@ -92,3 +92,24 @@ for (const order of ['txt-first', 'zip-first']) {
     assert.equal(r.newMedia, 1);
   });
 }
+
+// The preview must show what the import will write. The dry run once built its stand-in picture messages without the caption, so the export
+// without media could not match its caption lines against them: the preview counted those captions as new messages, the import did not.
+for (const order of ['txt-first', 'zip-first']) {
+  test(`the preview and the import agree on the number of messages when captions overlap (${order})`, async () => {
+    const root = mkTmp('cap3-');
+    const { aep, dir } = makeBackup(root);
+    const zip = path.join(root, 'WhatsApp Chat - Anna.zip');
+    fs.writeFileSync(zip, zipSync({ '_chat.txt': Buffer.from([`${at('10:00:00')} Anna: Hallo`, `${at('10:02:00')} Anna: <Anhang: 0001-PHOTO-2026.jpg>\nSchau mal`, `${at('10:05:00')} Anna: Schau mal`].join('\n') + '\n'), '0001-PHOTO-2026.jpg': JPEG }));
+    const txt = path.join(root, 'WhatsApp Chat mit Anna.txt');
+    fs.writeFileSync(txt, [`${at('10:00:00')} Anna: Hallo`, `${at('10:02:00')} Anna: Schau mal ${'\u200e'}Bild weggelassen`, `${at('10:05:00')} Anna: Schau mal`, `${at('10:06:00')} Anna: Bild weggelassen\nNur im Text`].join('\n') + '\n');
+    const jobs = [];
+    for (const f of order === 'txt-first' ? [txt, zip] : [zip, txt]) { const prep = await prepareExport(f); jobs.push({ label: f, exportDir: prep.dir, source: prep.source, me: 'Ich', timeZone: 'UTC', target: { mode: 'new', name: 'Anna Beispiel', phone: '+49 155 50199 01' } }); }
+    const plan = await runJobs({ snapshotDir: dir, key: aep, outDir: null, jobs });
+    const out = path.join(root, 'out');
+    const r = await runJobs({ snapshotDir: dir, key: aep, outDir: out, validate: null, jobs });
+    assert.ok(plan.results.every((x) => x.ok) && r.results.every((x) => x.ok));
+    const pick = (x) => x.results.map((j) => ({ text: j.stats?.text, skipped: j.stats?.skippedExisting }));
+    assert.deepEqual(pick(plan), pick(r), 'every job: the same number of new messages in the preview and in the import');
+  });
+}

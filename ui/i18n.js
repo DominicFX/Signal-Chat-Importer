@@ -20,7 +20,7 @@
   const T = {};
 
   T.en = {
-    'app.sub': 'Add chats from other messengers to a local Signal backup. Everything stays on this computer. <b>Experimental</b> – try it with a test account first.',
+    'app.sub': 'Add chats from other messengers to a local Signal backup. Everything stays on this computer. <b>Try it with a test account first.</b>',
     'step1.title': 'Signal backup',
     'step1.drop': 'Drop your <b>SignalBackups</b> folder here (or a ZIP of it)',
     'step1.folder': 'Backup folder',
@@ -186,7 +186,7 @@
   };
 
   T.de = {
-    'app.sub': 'Füge Chats aus anderen Messengern zu einem lokalen Signal-Backup hinzu. Alles bleibt auf diesem Computer. <b>Experimentell</b> – probiere es zuerst mit einem Testkonto aus.',
+    'app.sub': 'Füge Chats aus anderen Messengern zu einem lokalen Signal-Backup hinzu. Alles bleibt auf diesem Computer. <b>Probiere es zuerst mit einem Testkonto aus.</b>',
     'step1.title': 'Signal-Backup',
     'step1.drop': 'Ziehe deinen Ordner <b>SignalBackups</b> hierher (oder eine ZIP-Datei davon)',
     'step1.folder': 'Backup-Ordner',
@@ -352,7 +352,7 @@
   };
 
   T.zh = {
-    'app.sub': '将其他通讯软件的聊天记录添加到本地 Signal 备份中。所有内容都保留在这台电脑上。<b>实验性功能</b>——请先用测试账号试用。',
+    'app.sub': '将其他通讯软件的聊天记录添加到本地 Signal 备份中。所有内容都保留在这台电脑上。<b>请先用测试账号试用。</b>',
     'step1.title': 'Signal 备份',
     'step1.drop': '将你的 <b>SignalBackups</b> 文件夹拖到这里（或它的 ZIP 压缩包）',
     'step1.folder': '备份文件夹',
@@ -518,7 +518,7 @@
   };
 
   T.hi = {
-    'app.sub': 'दूसरे मैसेंजर की चैट को स्थानीय Signal बैकअप में जोड़ें। सब कुछ इसी कंप्यूटर पर रहता है। <b>प्रायोगिक</b> – पहले किसी टेस्ट अकाउंट से आज़माएँ।',
+    'app.sub': 'दूसरे मैसेंजर की चैट को स्थानीय Signal बैकअप में जोड़ें। सब कुछ इसी कंप्यूटर पर रहता है। <b>पहले किसी टेस्ट अकाउंट से आज़माएँ।</b>',
     'step1.title': 'Signal बैकअप',
     'step1.drop': 'अपना <b>SignalBackups</b> फ़ोल्डर यहाँ छोड़ें (या उसकी ZIP फ़ाइल)',
     'step1.folder': 'बैकअप फ़ोल्डर',
@@ -684,7 +684,7 @@
   };
 
   T.es = {
-    'app.sub': 'Añade chats de otros mensajeros a una copia de seguridad local de Signal. Todo permanece en este ordenador. <b>Experimental</b>: pruébalo primero con una cuenta de prueba.',
+    'app.sub': 'Añade chats de otros mensajeros a una copia de seguridad local de Signal. Todo permanece en este ordenador. <b>Pruébalo primero con una cuenta de prueba.</b>',
     'step1.title': 'Copia de seguridad de Signal',
     'step1.drop': 'Suelta aquí tu carpeta <b>SignalBackups</b> (o un ZIP de ella)',
     'step1.folder': 'Carpeta de la copia',
@@ -850,7 +850,7 @@
   };
 
   T.fr = {
-    'app.sub': "Ajoutez des discussions d'autres messageries à une sauvegarde Signal locale. Tout reste sur cet ordinateur. <b>Expérimental</b> : essayez d'abord avec un compte de test.",
+    'app.sub': "Ajoutez des discussions d'autres messageries à une sauvegarde Signal locale. Tout reste sur cet ordinateur. <b>Essayez d'abord avec un compte de test.</b>",
     'step1.title': 'Sauvegarde Signal',
     'step1.drop': 'Déposez ici votre dossier <b>SignalBackups</b> (ou un ZIP de celui-ci)',
     'step1.folder': 'Dossier de sauvegarde',
@@ -1016,7 +1016,7 @@
   };
 
   T.pt = {
-    'app.sub': 'Adicione conversas de outros mensageiros a um backup local do Signal. Tudo permanece neste computador. <b>Experimental</b>: experimente primeiro com uma conta de teste.',
+    'app.sub': 'Adicione conversas de outros mensageiros a um backup local do Signal. Tudo permanece neste computador. <b>Experimente primeiro com uma conta de teste.</b>',
     'step1.title': 'Backup do Signal',
     'step1.drop': 'Solte aqui sua pasta <b>SignalBackups</b> (ou um ZIP dela)',
     'step1.folder': 'Pasta do backup',
@@ -1182,7 +1182,7 @@
   };
 
   T.ru = {
-    'app.sub': 'Добавляйте чаты из других мессенджеров в локальную резервную копию Signal. Всё остаётся на этом компьютере. <b>Экспериментально</b>: сначала попробуйте с тестовым аккаунтом.',
+    'app.sub': 'Добавляйте чаты из других мессенджеров в локальную резервную копию Signal. Всё остаётся на этом компьютере. <b>Сначала попробуйте с тестовым аккаунтом.</b>',
     'step1.title': 'Резервная копия Signal',
     'step1.drop': 'Перетащите сюда папку <b>SignalBackups</b> (или её ZIP-архив)',
     'step1.folder': 'Папка резервной копии',
@@ -1348,7 +1348,7 @@
   };
 
   T.ar = {
-    'app.sub': 'أضف محادثات من تطبيقات مراسلة أخرى إلى نسخة Signal احتياطية محلية. كل شيء يبقى على هذا الحاسوب. <b>تجريبي</b> – جرّبه أولاً مع حساب اختبار.',
+    'app.sub': 'أضف محادثات من تطبيقات مراسلة أخرى إلى نسخة Signal احتياطية محلية. كل شيء يبقى على هذا الحاسوب. <b>جرّبه أولاً مع حساب اختبار.</b>',
     'step1.title': 'نسخة Signal الاحتياطية',
     'step1.drop': 'أفلت مجلد <b>SignalBackups</b> هنا (أو ملف ZIP له)',
     'step1.folder': 'مجلد النسخة الاحتياطية',
@@ -1514,7 +1514,7 @@
   };
 
   T.bn = {
-    'app.sub': 'অন্য মেসেঞ্জারের চ্যাট একটি লোকাল Signal ব্যাকআপে যোগ করুন। সবকিছু এই কম্পিউটারেই থাকে। <b>পরীক্ষামূলক</b> – আগে একটি টেস্ট অ্যাকাউন্ট দিয়ে চেষ্টা করুন।',
+    'app.sub': 'অন্য মেসেঞ্জারের চ্যাট একটি লোকাল Signal ব্যাকআপে যোগ করুন। সবকিছু এই কম্পিউটারেই থাকে। <b>আগে একটি টেস্ট অ্যাকাউন্ট দিয়ে চেষ্টা করুন।</b>',
     'step1.title': 'Signal ব্যাকআপ',
     'step1.drop': 'আপনার <b>SignalBackups</b> ফোল্ডারটি (বা তার ZIP) এখানে ছেড়ে দিন',
     'step1.folder': 'ব্যাকআপ ফোল্ডার',
@@ -1680,7 +1680,7 @@
   };
 
   T.ur = {
-    'app.sub': 'دوسرے میسنجرز کی چیٹس کو مقامی Signal بیک اپ میں شامل کریں۔ سب کچھ اسی کمپیوٹر پر رہتا ہے۔ <b>تجرباتی</b> – پہلے کسی ٹیسٹ اکاؤنٹ سے آزمائیں۔',
+    'app.sub': 'دوسرے میسنجرز کی چیٹس کو مقامی Signal بیک اپ میں شامل کریں۔ سب کچھ اسی کمپیوٹر پر رہتا ہے۔ <b>پہلے کسی ٹیسٹ اکاؤنٹ سے آزمائیں۔</b>',
     'step1.title': 'Signal بیک اپ',
     'step1.drop': 'اپنا <b>SignalBackups</b> فولڈر (یا اس کی ZIP) یہاں چھوڑیں',
     'step1.folder': 'بیک اپ فولڈر',

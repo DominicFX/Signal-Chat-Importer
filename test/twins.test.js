@@ -135,6 +135,34 @@ test('mergeTwins: HD versions that arrive half a minute later, photos and a vide
   assert.deepEqual(r.near, []);
 });
 
+// A real chat: the two versions of a short video are only 8 and 14 percent apart in size (1.2 and 1.3 MB, 1.4 and 1.6 MB), sent 5 and 13 s apart.
+test('mergeTwins: two versions of a short video a few percent apart in size are joined when they follow each other closely', async () => {
+  const files = {
+    'a1.mp4': mp4(6, 720, 1280, { mdat: 1200 }), 'a2.mp4': mp4(6.1, 720, 1280, { mdat: 1300 }),
+    'b1.mp4': mp4(9, 720, 1280, { mdat: 1400 }), 'b2.mp4': mp4(9, 722, 1280, { mdat: 1600 }),
+  };
+  const info = (buf) => { const sc = moovScanner(); sc.feed(buf); return mp4Info(sc.result()); };
+  const probe = (m) => ({ type: 'video', bytes: files[m.file].length, info: async () => info(files[m.file]), thumb: async () => null });
+  const msg = (file, ts) => ({ kind: 'attachment', file, ts, sender: 'Ich', outgoing: true, text: '' });
+  const r = await mergeTwins([msg('a1.mp4', 1000), msg('a2.mp4', 6000), msg('b1.mp4', 100000), msg('b2.mp4', 113000)], probe);
+  assert.equal(r.merged, 2);
+  assert.deepEqual(r.messages.map((m) => [m.file, m.ts]), [['a2.mp4', 1000], ['b2.mp4', 100000]], 'the bigger file, at the time of the first message');
+  // the same two files far apart in time (but inside the window) need to be a fifth bigger: two videos
+  const far = await mergeTwins([msg('a1.mp4', 1000), msg('a2.mp4', 181000)], probe);
+  assert.equal(far.merged, 0);
+  assert.equal(far.rejected.size, 1);
+  assert.equal(far.nearVideo.length, 1, 'the debug report hears of the pair');
+  assert.equal(far.nearVideo[0].why, 'size');
+  assert.equal(far.nearVideo[0].gap, 180);
+  // without the time between them (areTwins) the old rule holds
+  assert.ok(!await areTwins(probe({ file: 'a1.mp4' }), probe({ file: 'a2.mp4' })));
+  // two clips of another length are two videos however close they are
+  const other = await mergeTwins([msg('a1.mp4', 1000), msg('b2.mp4', 3000)], probe, { turnedCheck: true });
+  assert.equal(other.merged, 0);
+  assert.equal(other.nearVideo[0].why, 'length');
+  assert.deepEqual(other.nearVideo[0].seconds, [6, 9]);
+});
+
 // ---- the whole way: a WhatsApp export as a ZIP
 const at = (hms) => `[01.02.26, ${hms}]`;
 async function importChat(files, lines, extra = {}) {

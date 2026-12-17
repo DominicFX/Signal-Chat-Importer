@@ -395,12 +395,13 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
 /** Stand-in for a preview run: reports whether an attachment would be imported, but encrypts and writes nothing. */
 export function createDryRunFactory(exportDir) {
   const fsx = openExport(exportDir);
-  // A valid (empty) media message, so later jobs of the same preview can still read the frames they follow.
-  const placeholder = enc.msg(11, [enc.msg(3, [enc.msg(1, [])])]);
+  // A valid (empty) media message, so later jobs of the same preview can still read the frames they follow. It carries the caption like the
+  // real message does: a later export without media matches its caption lines against it (the preview once showed 59 captions as new that
+  // the import then rightly skipped).
   const contact = contactBody([{ given: 'x', family: '', phones: [], emails: [], organization: '' }]);
   const body = (m) => {
     if (!fsx.has(m.file)) return null;
-    return readCards(fsx, m.file) ? contact : placeholder;
+    return readCards(fsx, m.file) ? contact : enc.msg(11, [m.text ? textBody(m.rich ?? m.text) : null, enc.msg(3, [enc.msg(1, [])])]);
   };
   body.kindOf = (m) => (readCards(fsx, m.file) ? 'contact' : null);
   body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;

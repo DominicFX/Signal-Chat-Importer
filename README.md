@@ -5,12 +5,12 @@ Move chats from other messengers into a **local Signal backup**. Signal Chat Imp
 backup folder that you can restore in Signal (8.30 or newer). Everything runs on your computer - nothing is uploaded -
 and your original backup is never modified.
 
-> **Status: early and experimental.** The result passed Signal's own validation routine (libsignal, used in the automated
+> **Status: 1.0.** The result passed Signal's own validation routine (libsignal, used in the automated
 > tests only) and an independent cross-check of every attachment. A test backup with several imported chats (6,500+ messages, text in
 > Latin, Cyrillic, Chinese and Arabic script, media, stickers, voice messages, calls, polls, a group, edited and deleted
 > messages) was **restored in the Signal app on a test device and exported again by Signal: 6,531 of 6,536 messages came
 > back field for field identical**, none were missing (the five differences are described below and were fixed or
-> documented afterwards). It is still a young tool: always test with a spare device or test account first, because
+> documented afterwards). Always test with a spare device or test account first, because
 > restoring a backup normally replaces the whole Signal state on that device. Signal's backup format is not officially
 > documented and may change with any update.
 >

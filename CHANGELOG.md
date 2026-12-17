@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.0
+
+The first stable release. The program is the one of 0.13.6; this version changes only how it presents itself.
+
+- The "Experimental" label is gone from the interface (all 11 languages), the README and the landing page (the badge says 1.0 now). The advice stays: try it with a test account or a spare device first, because restoring a backup normally replaces the whole Signal state of that device, and Signal's backup format is not officially documented and may change with any update.
+- What 1.0 stands for: WhatsApp (iPhone) and Telegram Desktop exports go into a local Signal backup, as a desktop program, a command line tool and a browser version that uploads nothing; text, pictures, videos, voice messages, stickers, calls, polls and contacts; several exports of one chat merge into one without doubles; the two versions of a picture or video that WhatsApp sends in HD are joined; a debug report explains every step in numbers.
+- Known limits, unchanged: a WhatsApp text export does not say what a message answered or who reacted to it, so replies and reactions cannot be imported from it; omitted media ("Bild weggelassen") stays a missing file. The joining of two versions of a video (0.13.6) is tested with generated files; if a pair of videos is still doubled, the debug report names the reason.
+
+## 0.13.6
+
+- **Videos that were sent twice are joined now, too.** A real chat showed two videos each twice in Signal: the two versions of one clip were only 8 and 14 percent apart in size (1.2 and 1.3 MB, 1.4 and 1.6 MB), sent 5 and 13 s apart. The search wanted a video to be a fifth bigger, so it never looked at them. Now two videos of one sender that follow each other within a minute count as the two versions when the bigger one is at least 5 percent bigger, the shape fits (aspect ratio within 3 percent, turned clips counted as shown) and the length is within 0.35 s. Further apart than a minute the old rule stays (a fifth bigger), and two files of one size are still two videos. The bigger file is kept at the place of the first message, as for pictures.
+- **Debug report: videos that were not joined.** A new line lists the videos of one sender closest in time that stayed two, with the reason, the shapes, the lengths, the sizes and the time between them (numbers only), so a video that is still doubled shows why.
+- A test with the numbers of that chat; the old tests (another length, another shape, the same size, a rotation flag) still hold.
+
+## 0.13.5
+
+- **The preview showed 59 messages too many.** The real report of the same chat said 3672 texts in the preview and 3613 in the import. The cause was only in the preview: its stand-in for a picture message had no caption, so the export without media could not match its caption lines ("Bild weggelassen" plus the caption) against the pictures of the other export and counted them as new messages. The import itself was right (it wrote 3613 texts and skipped those captions as already there). The preview now builds the stand-in with the caption, so the numbers it shows are the ones the import writes. A test imports the same two exports in both orders and compares preview and import job by job; it fails without the fix.
+- Not changed, and not proven either way: whether pictures or videos still stand twice in Signal. This report shows no HD pair near the thresholds (the 20 same-size pairs are 18 within a second and 2 within two minutes, which is about what different pictures of one album produce by chance), and one file that two messages share.
+
 ## 0.13.4
 
 Measured with the real report of the same chat (826 MB ZIP, 1.4 GB result): **0.13.3 took the import from 61.9 s to 44.5 s** (voice messages 28.5 s to 16.1 s with three at a time, 576 times real time instead of 326; the import no longer searches for HD twins again, 3.9 s; the preview's search read 112 MB instead of 661 MB). What is left of the 44.5 s: building and copying the media 19.1 s (43 %), voice messages 16.1 s (36 %), verification 8.5 s (19 %). This version adds the numbers for the next step and one more check for the doubles.

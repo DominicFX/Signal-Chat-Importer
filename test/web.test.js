@@ -381,7 +381,7 @@ test('browser version: new attachments go to the browser disk (OPFS), the result
   const input = path.join(tmp, 'in', 'SignalBackups');
   const photo = (n) => { const b = Buffer.alloc(3000 + n * 700, n); Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////', 'base64').copy(b); return b; }; // JPEG header, then filler
   const lines = [], files = {};
-  for (let i = 1; i <= 4; i++) { lines.push(`[01.02.26, 10:0${i}:00] Zoe: \u200e<Anhang: 0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg>`); files[`WhatsApp Chat - Zoe/0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg`] = photo(i); }
+  for (let i = 1; i <= 26; i++) { const n = `${String(i).padStart(8, '0')}-PHOTO-2026-02-01-10-${String(i).padStart(2, '0')}-00.jpg`; lines.push(`[01.02.26, 10:${String(i).padStart(2, '0')}:00] Zoe: \u200e<Anhang: ${n}>`); files[`WhatsApp Chat - Zoe/${n}`] = photo(i % 200 + 1); }
   files['WhatsApp Chat - Zoe/_chat.txt'] = Buffer.from(lines.join('\n') + '\n[01.02.26, 10:09:00] \u2800: Antwort\n');
   fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Zoe.zip'), Buffer.from(zipSync(files)));
 
@@ -404,10 +404,11 @@ test('browser version: new attachments go to the browser disk (OPFS), the result
     await page.click('#go'); await page.waitForSelector('#gMsg .msg.ok', { timeout: 120_000 });
     assert.match(await page.inputValue('#dbgText'), /storage: new attachments go to the browser's disk \(OPFS\)/);
     const used = await arenas();
-    assert.equal(used.length, 1, 'one arena file'); assert.ok(used[0].size > 4 * 3000, 'the encrypted attachments are in it');
+    assert.equal(used.length, 1, 'one arena file'); assert.ok(used[0].size > 26 * 3000, 'the encrypted attachments are in it');
+    assert.match(await page.inputValue('#dbgText'), /media: 25 files done, 0\.\d MB read, largest 0\.\d MB \[browser disk \d+ MB\]/, 'progress lines name counts and sizes, and how much is on the browser disk');
 
-    // save in parts: a part size of 1000 bytes (an option only this test adds) gives one part per file
-    await page.evaluate(() => { const s = document.getElementById('partSel'); s.append(new Option('test', '0.001')); s.value = '0.001'; });
+    // save in parts: a part size of 100 KB (an option only this test adds) gives several parts
+    await page.evaluate(() => { const s = document.getElementById('partSel'); s.append(new Option('test', '0.1')); s.value = '0.1'; });
     await page.locator('#gMsg button.primary').click();
     await page.waitForSelector('.partLink', { timeout: 60_000 });
     const links = page.locator('.partLink'); const k = await links.count();
@@ -415,7 +416,7 @@ test('browser version: new attachments go to the browser disk (OPFS), the result
     assert.match(await links.first().innerText(), new RegExp(`^Part 1 of ${k} \\(`));
     const out = path.join(tmp, 'unpacked');
     for (let i = 0; i < k; i++) {
-      const [dl] = await Promise.all([page.waitForEvent('download'), links.nth(i).click()]);
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15_000 }), links.nth(i).click()]).catch((e) => { throw new Error(`part ${i + 1} of ${k}: ${e.message}`); });
       assert.match(dl.suggestedFilename(), new RegExp(`-part${i + 1}of${k}\\.zip$`));
       const zp = path.join(tmp, `part${i}.zip`); await dl.saveAs(zp);
       await extractZip(ZipFS.open(zp), out); // all parts into the same folder
@@ -423,7 +424,7 @@ test('browser version: new attachments go to the browser disk (OPFS), the result
     const snap = findSnapshots(out).at(-1); const keys = deriveKeys(snap, aep);
     assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), keys)).ok, true, "Signal's validator accepts the backup made from the parts");
     const v = verifySnapshot(snap, keys);
-    assert.equal(v.problems.length, 0, 'every attachment of every part is there and decrypts'); assert.equal(v.checkedAttachments, 4);
+    assert.equal(v.problems.length, 0, 'every attachment of every part is there and decrypts'); assert.equal(v.checkedAttachments, 26);
 
     // after a reload nobody holds the arena any more: the new page sweeps it
     await page.reload(); await page.waitForSelector('#langFlag svg');
@@ -440,7 +441,7 @@ test('browser version: without OPFS sync handles the import still works, in memo
   const input = path.join(tmp, 'in', 'SignalBackups');
   const photo = (n) => { const b = Buffer.alloc(3000 + n * 700, n); Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////', 'base64').copy(b); return b; }; // JPEG header, then filler
   const lines = [], files = {};
-  for (let i = 1; i <= 4; i++) { lines.push(`[01.02.26, 10:0${i}:00] Zoe: \u200e<Anhang: 0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg>`); files[`WhatsApp Chat - Zoe/0000000${i}-PHOTO-2026-02-01-10-0${i}-00.jpg`] = photo(i); }
+  for (let i = 1; i <= 26; i++) { const n = `${String(i).padStart(8, '0')}-PHOTO-2026-02-01-10-${String(i).padStart(2, '0')}-00.jpg`; lines.push(`[01.02.26, 10:${String(i).padStart(2, '0')}:00] Zoe: \u200e<Anhang: ${n}>`); files[`WhatsApp Chat - Zoe/${n}`] = photo(i % 200 + 1); }
   files['WhatsApp Chat - Zoe/_chat.txt'] = Buffer.from(lines.join('\n') + '\n[01.02.26, 10:09:00] \u2800: Antwort\n');
   fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Zoe.zip'), Buffer.from(zipSync(files)));
 
@@ -473,7 +474,7 @@ test('browser version: without OPFS sync handles the import still works, in memo
     const snap = findSnapshots(out).at(-1); const keys = deriveKeys(snap, aep);
     assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), keys)).ok, true);
     const v = verifySnapshot(snap, keys);
-    assert.equal(v.problems.length, 0); assert.equal(v.checkedAttachments, 4);
+    assert.equal(v.problems.length, 0); assert.equal(v.checkedAttachments, 26);
     assert.deepEqual(problems, [], 'no page errors');
   } finally { await browser.close(); srv.close(); }
 });
@@ -532,6 +533,73 @@ test('debug page: remove chats and a new recovery key; the tools are only on /im
     assert.equal(chats.length, 7, 'the other chats are there');
     assert.throws(() => readFrames(snap, deriveKeys(snap, aep).mbk), 'the real key does not open the copy');
     assert.equal(verifySnapshot(snap, key).problems.length, 0);
+    assert.deepEqual(problems, [], 'no page errors');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('debug page: after a page that was ended by the system, the report says where it ended', { skip: !playwright && 'Playwright is not installed', timeout: 120_000 }, async () => {
+  const tmp = mkTmp('sci-web-cut-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ locale: 'en-US' })).newPage();
+    // the log of an earlier load that stops without "pagehide": what a page ended by the system leaves behind
+    await page.addInitScript(() => sessionStorage.setItem('sci-debug-log', JSON.stringify([
+      '[   0.0s] page loaded (debug page)', '[  90.1s] media: 125 files done, 410 MB read, largest 40 MB [browser disk 512 MB]', '[  91.0s] media: about to read file no. 126, 90 MB (125 done, 410 MB so far)'])));
+    await page.goto(`${srv.url}/importer/debug/`); await page.waitForSelector('#langFlag svg');
+    const report = await page.inputValue('#dbgText');
+    assert.match(report, /--- Where the earlier page ended ---\nLast step logged: media: about to read file no\. 126, 90 MB \(125 done, 410 MB so far\)\nLast media progress: media: 125 files done, 410 MB read, largest 40 MB \[browser disk 512 MB\]/);
+    assert.match(report, /most likely ended by the system/);
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('browser version: big files (stored and compressed in the ZIP) are encrypted and checked in pieces, and the result is valid', { skip: !playwright && 'Playwright is not installed', timeout: 400_000 }, async () => {
+  const tmp = mkTmp('sci-web-big-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp);
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  // two "videos" of 20 MB: one stored, one compressed (random data does not shrink, but the entry is a real deflate stream)
+  const video = (seed) => { const b = Buffer.alloc(20 * 1048576); for (let o = 0; o < b.length; o += 65536) crypto.randomBytes(Math.min(65536, b.length - o)).copy(b, o); Buffer.from('\0\0\0\x18ftypmp42').copy(b); b[20] = seed; return new Uint8Array(b); };
+  const n1 = '00000001-VIDEO-2026-02-01-10-01-00.mp4', n2 = '00000002-VIDEO-2026-02-01-10-02-00.mp4', n3 = '00000003-PHOTO-2026-02-01-10-03-00.jpg';
+  const v1 = video(1), v2 = video(2);
+  const files = {
+    [`WhatsApp Chat - Zoe/${n1}`]: [v1, { level: 0 }], [`WhatsApp Chat - Zoe/${n2}`]: [v2, { level: 6 }],
+    [`WhatsApp Chat - Zoe/${n3}`]: Buffer.concat([Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////', 'base64'), crypto.randomBytes(5000)]),
+    'WhatsApp Chat - Zoe/_chat.txt': Buffer.from(`[01.02.26, 10:01:00] Zoe: \u200e<Anhang: ${n1}>\n[01.02.26, 10:02:00] Zoe: \u200e<Anhang: ${n2}>\n[01.02.26, 10:03:00] Zoe: \u200e<Anhang: ${n3}>\n[01.02.26, 10:09:00] \u2800: Antwort\n`),
+  };
+  fs.writeFileSync(path.join(tmp, 'WhatsApp Chat - Zoe.zip'), Buffer.from(zipSync(files)));
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US' })).newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    await page.goto(`${srv.url}/importer/debug/`); await page.waitForSelector('#langFlag svg');
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles(path.join(tmp, 'WhatsApp Chat - Zoe.zip'));
+    await page.waitForSelector('.chat', { timeout: 60_000 });
+    await page.locator('.chat input[type=radio][name^=m]').nth(1).check();
+    await page.locator('.grid2 input[dir=auto]').fill('Zoe'); await page.locator('.grid2 input[dir=ltr]').fill('+15555550142');
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 120_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg.ok', { timeout: 300_000 });
+    const report = await page.inputValue('#dbgText');
+    assert.match(report, /media: about to read file no\. 1, 20 MB \(0 done, 0\.0 MB so far, in pieces\)/);
+    assert.match(report, /media: about to read file no\. 2, 20 MB \(1 done, 20 MB so far, in pieces\)/);
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.locator('#gMsg button.primary').click()]);
+    const zp = path.join(tmp, 'out.zip'); await dl.saveAs(zp);
+    const out = path.join(tmp, 'unpacked'); await extractZip(ZipFS.open(zp), out);
+    const snap = findSnapshots(out).at(-1), keys = deriveKeys(snap, aep);
+    assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), keys)).ok, true, "Signal's validator accepts it");
+    const v = verifySnapshot(snap, aep); // the check in the test reads the big files in pieces as well
+    assert.equal(v.problems.length, 0); assert.equal(v.checkedAttachments, 3);
+    // what was stored is what went in: the hash of each original video is in the backup (and the check above decrypted every file against it)
+    const frames = readFrames(snap, keys.mbk), raw = Buffer.concat(frames);
+    for (const v of [v1, v2]) assert.equal(raw.includes(crypto.createHash('sha256').update(v).digest()), true, 'the hash of the original video is in the backup');
+    assert.equal(summarize(frames).chats.find((c) => c.recipient?.name === 'Zoe').messageCount, 4);
     assert.deepEqual(problems, [], 'no page errors');
   } finally { await browser.close(); srv.close(); }
 });

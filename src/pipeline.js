@@ -74,6 +74,7 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
  * @param {Function|null} [o.validate]  checks the written `main` file (default: libsignal's validator, which needs Node);
  *                                 null = do not validate (the browser version, which has no native libsignal)
+ * @param {Function|null} [o.stashStream]  browser version: returns a writer for one big new attachment (encrypted piece by piece), or null
  * @param {Function|null} [o.stash]  browser version: takes the encrypted bytes of a new attachment and returns a stand-in that lives outside the memory
  * @param {boolean} [o.verifyNewOnly]  only decrypt the NEW attachments again (default: all of them, old ones included)
  */
@@ -118,7 +119,7 @@ export async function runJobs(o) {
           res.createdChat = { name: job.target.name, phone: `+${digits}` };
         }
       }
-      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null, stash: o.stash ?? null });
+      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null, stash: o.stash ?? null, stashStream: o.stashStream ?? null, log });
       const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
       if (chat.recipient?.type === 'group') {
         // Every sender of the export (except you) must be matched with a member of the Signal group.

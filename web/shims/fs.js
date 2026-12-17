@@ -90,9 +90,18 @@ export const constants = { COPYFILE_FICLONE: 2, F_OK: 0, R_OK: 4, W_OK: 2, X_OK:
 
 // A small read-only file-descriptor layer (the ZIP reader can open files by path).
 const fds = new Map(); let nextFd = 10;
-export function openSync(p) { const n = find(p); if (!n || n.dir || !n.data) throw err('ENOENT', 'no such file or not loaded', p); fds.set(nextFd, n); return nextFd++; }
-export function readSync(fd, buf, off, len, pos) { const n = fds.get(fd); const end = Math.min(n.data.length, pos + len); const c = Math.max(0, end - pos); buf.set(n.data.subarray(pos, pos + c), off); return c; }
-export const fstatSync = (fd) => ({ size: fds.get(fd).data.length });
+export function openSync(p) { const n = find(p); if (!n || n.dir || !(n.data || n.ref)) throw err('ENOENT', 'no such file or not loaded', p); fds.set(nextFd, n); return nextFd++; }
+export function readSync(fd, buf, off, len, pos) {
+  const n = fds.get(fd);
+  if (n.ref) { // a new attachment in the arena: read the piece straight from the browser's disk
+    if (!n.ref.arena.handle) throw err('EBUSY', 'the arena is closed', '');
+    const c = Math.max(0, Math.min(n.ref.length, pos + len) - pos);
+    if (c) n.ref.arena.handle.read(buf.subarray(off, off + c), { at: n.ref.off + pos });
+    return c;
+  }
+  const end = Math.min(n.data.length, pos + len); const c = Math.max(0, end - pos); buf.set(n.data.subarray(pos, pos + c), off); return c;
+}
+export const fstatSync = (fd) => { const n = fds.get(fd); return { size: n.ref ? n.ref.length : n.data.length }; };
 export const closeSync = (fd) => { fds.delete(fd); };
 export const writeSync = () => { throw new Error('writeSync is not available in the browser version'); };
 export const fsyncSync = () => {};
@@ -128,6 +137,27 @@ export const __vfs = {
       return true;
     } catch { arena = null; if (name) await dir.removeEntry(name).catch(() => {}); return false; }
   },
+  /** Bytes the virtual file system holds in memory (files that are only referenced or live in the arena do not count). For the debug report. */
+  memBytes() { let n = 0; const go = (d) => { for (const k of d.kids.values()) { if (k.dir) go(k); else n += k.data?.length ?? 0; } }; go(tree); return n; },
+  /**
+   * A way to write ONE new attachment into the arena piece by piece (null when there is no arena). write() appends, finish() returns the
+   * stand-in for writeFileSync, abort() takes back what was written. A write that does not fit (disk full) throws.
+   */
+  stashStream() {
+    const a = arena; if (!a?.handle) return null;
+    const start = a.size; let at = start;
+    return {
+      write(bytes) {
+        let n; try { n = a.handle.write(bytes, { at }); } catch (e) { throw new Error(`The browser's storage is full or not writable (${e?.name ?? 'error'}). Free some space or import fewer files at once.`); }
+        if (n !== bytes.length) throw new Error("The browser's storage is full. Free some space or import fewer files at once.");
+        at += n; a.size = at;
+      },
+      finish() { return new ArenaRef(a, start, at - start); },
+      abort() { try { a.handle.truncate(start); } catch { /* the arena is dropped with the run anyway */ } a.size = start; },
+    };
+  },
+  /** Bytes written to the arena so far (0 when there is none). */
+  arenaBytes() { return arena?.size ?? 0; },
   /** Moves the encrypted bytes of one attachment into the arena. Returns a stand-in for writeFileSync, or null (no arena, disk full): keep the bytes. */
   stash(bytes) {
     if (!arena?.handle) return null;

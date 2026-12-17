@@ -304,7 +304,13 @@ function dbgReport() {
     ...S.items.map((it, i) => `  export ${i + 1}: ${it.needsPassword ? 'locked' : `${it.source}, ${it.isGroup ? 'group' : '1:1'}, ${describeStats(it.counts)}, target ${it.mode}${it.include ? '' : ', not included'}`}`),
     '',
   ];
-  const prev = DBG.prev?.length ? ['--- The page was loaded before in this tab; this is what it logged ---', ...DBG.prev,
+  // What the end of the earlier log says: a page that was ended by the system leaves no error and no "pagehide"; the last lines show where it was.
+  const cut = DBG.prev?.length && !DBG.prev.some((l) => /pagehide/.test(l)) ? (() => {
+    const last = DBG.prev[DBG.prev.length - 1].replace(/^\[[^\]]*\]\s*/, ''), media = [...DBG.prev].reverse().find((l) => /\bmedia: \d+ files done/.test(l));
+    return ['--- Where the earlier page ended ---', `Last step logged: ${last}`, media ? `Last media progress: ${media.replace(/^\[[^\]]*\]\s*/, '')}` : 'No media progress was logged before it ended.',
+      'No error and no "pagehide" were logged: the page was most likely ended by the system (on iPhones usually for lack of memory). Memory itself cannot be read in Safari; the sizes above show how far it got.'];
+  })() : [];
+  const prev = DBG.prev?.length ? [...cut, '--- The page was loaded before in this tab; this is what it logged ---', ...DBG.prev,
     DBG.prev.some((l) => /pagehide/.test(l)) ? '--- (it left normally: reload or navigation) ---' : '--- (NO "pagehide" at its end: the tab was most likely closed by the browser, for example for lack of memory) ---', ''] : [];
   return [...head, ...prev, '--- Log of this page load ---', ...DBG.lines].join('\n');
 }
@@ -924,8 +930,9 @@ function saveBox() {
   const status = h('div', { class: 'small', style: 'margin-top:6px' });
   const progress = (done, total) => { status.textContent = t('web.saving', { pct: total ? Math.floor((done * 100) / total) : 0 }); };
   const sizeOf = (bytes) => (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB');
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); // iPadOS reports a Mac
   const partsBox = h('div', { class: 'parts' }), partSel = h('select', { id: 'partSel', 'aria-label': t('web.partsLabel') },
-    [['0', t('web.partOne')], ...[500, 1000, 2000].map((n) => [String(n), t('web.partsOf', { n })])].map(([v, l]) => h('option', { value: v, selected: v === '1000' }, l)));
+    [['0', t('web.partOne')], ...[500, 1000, 2000].map((n) => [String(n), t('web.partsOf', { n })])].map(([v, l]) => h('option', { value: v, selected: v === (IOS ? '500' : '1000') }, l))); // phones get smaller parts: a big download is a risk there
   const showParts = (parts) => {
     partsBox.replaceChildren(...(parts.length > 1 ? [h('div', { class: 'small' }, t('web.partsReady', { k: parts.length })),
       ...parts.map((x, i) => h('div', { class: 'row' }, h('a', { href: x.url, download: x.name, class: 'partLink' }, t('web.partLink', { i: i + 1, k: parts.length, size: sizeOf(x.size) }))))] : []));

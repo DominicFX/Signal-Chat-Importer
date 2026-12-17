@@ -153,6 +153,8 @@ export class ZipFS {
     return hit && hit.startsWith(this.prefix) ? hit.slice(this.prefix.length) : null;
   }
   has(name) { return this.resolve(name) !== null; }
+  /** Size of a file when unpacked (0 if there is none): lets the importer say what it is about to read. */
+  sizeOf(name) { const real = this.resolve(name); return real === null ? 0 : this.files.get(this.prefix + real).size; }
   read(name) {
     const real = this.resolve(name);
     if (real === null) throw new Error(`File not found in the export: ${name}`);
@@ -163,14 +165,41 @@ export class ZipFS {
   sub(dir) { return new ZipFS(this.src, `${this.prefix}${dir}/`, this); }
   close() { this.src.close(); }
 
-  #extract(e) {
+  /**
+   * Hands a file over in pieces, in order, so a big one never has to be in memory as a whole. Every check of read() applies (size limits,
+   * bomb ratio, size and CRC at the end). A stored file is cut into pieces as it is read. A compressed one is unpacked piece by piece where the
+   * runtime can do that (the browser build can); elsewhere it is unpacked whole and then cut.
+   */
+  stream(name, onPiece, piece = 4 * 1048576) {
+    const real = this.resolve(name);
+    if (real === null) throw new Error(`File not found in the export: ${name}`);
+    const e = this.files.get(this.prefix + real);
+    const dataAt = this.#check(e);
+    let crc = 0, total = 0;
+    const emit = (b) => { total += b.length; if (total > e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`); crc = zlib.crc32(b, crc) >>> 0; onPiece(b); };
+    if (e.method === 0) for (let off = 0; off < e.comp; off += piece) emit(this.src.read(dataAt + off, Math.min(piece, e.comp - off)));
+    else if (typeof zlib.inflateRawStream === 'function') {
+      const inf = zlib.inflateRawStream(emit);
+      if (!e.comp) inf.push(Buffer.alloc(0), true);
+      for (let off = 0; off < e.comp; off += piece) inf.push(this.src.read(dataAt + off, Math.min(piece, e.comp - off)), off + piece >= e.comp);
+    } else { const whole = this.#extract(e); for (let off = 0; off < whole.length; off += piece) emit(whole.subarray(off, off + piece)); return; }
+    if (total !== e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`);
+    if (e.size > 0 && crc !== e.crc) throw new Error(`ZIP entry is damaged (checksum): ${e.name}`);
+  }
+
+  /** The checks that come before any byte of an entry is read; returns where its data starts. */
+  #check(e) {
     if (e.flags & 1) throw new Error(`Encrypted ZIP entries are not supported: ${e.name}`);
     if (e.method !== 0 && e.method !== 8) throw new Error(`Unsupported ZIP compression method ${e.method}: ${e.name}`);
     if (e.size > ZIP_LIMITS.maxEntryBytes) throw new Error(`ZIP entry is too large: ${e.name}`);
     if (e.size > ZIP_LIMITS.bombMinBytes && e.size / Math.max(1, e.comp) > ZIP_LIMITS.bombRatio) throw new Error(`ZIP entry expands suspiciously (possible ZIP bomb): ${e.name}`);
     const head = this.src.read(e.local, 30);
     if (head.readUInt32LE(0) !== 0x04034b50) throw new Error('ZIP local header is damaged');
-    const dataAt = e.local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+    return e.local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+  }
+
+  #extract(e) {
+    const dataAt = this.#check(e);
     const raw = this.src.read(dataAt, e.comp);
     const out = e.method === 0 ? Buffer.from(raw) : zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, e.size) });
     if (out.length !== e.size) throw new Error(`ZIP entry has the wrong size: ${e.name}`);
@@ -204,6 +233,18 @@ export class DirFS {
     const want = path.basename(direct).normalize('NFC');
     const hit = fs.readdirSync(parent).find((f) => f.normalize('NFC') === want);
     return hit && fs.statSync(path.join(parent, hit)).isFile() ? rel(path.join(parent, hit)) : null;
+  }
+  sizeOf(name) { const r = this.resolve(name); try { return r === null ? 0 : fs.statSync(path.join(this.root, r)).size; } catch { return 0; } }
+  /** Hands a file over in pieces (see ZipFS.stream). Where the file cannot be read piece by piece (the browser's folders) it comes whole, cut into pieces. */
+  stream(name, onPiece, piece = 4 * 1048576) {
+    const real = this.resolve(name);
+    if (real === null) throw new Error(`File not found in the export: ${name}`);
+    let fd = null;
+    try { fd = fs.openSync(path.join(this.root, real), 'r'); } catch { fd = null; }
+    if (fd === null) { const whole = fs.readFileSync(path.join(this.root, real)); for (let off = 0; off < whole.length; off += piece) onPiece(whole.subarray(off, off + piece)); return; }
+    try {
+      for (let pos = 0; ;) { const buf = Buffer.allocUnsafe(piece), n = fs.readSync(fd, buf, 0, piece, pos); if (!n) break; onPiece(buf.subarray(0, n)); pos += n; }
+    } finally { fs.closeSync(fd); }
   }
   has(name) { return this.resolve(name) !== null; }
   read(name) {

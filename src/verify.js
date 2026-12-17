@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { deriveKeys, readFrames } from './backup.js';
 import { parse, get } from './protobuf.js';
-import { decryptBlob } from './media.js';
+import { decryptBlob, checkBlobStreamed, STREAM_FROM } from './media.js';
 
 /** @param {string|object} shownKeyOrKeys the recovery key as shown in Signal, or the keys already derived from it */
 /** @param {{only?: Set<string>|null}} [opt] only decrypt these files again (the browser version checks just the new attachments, the old ones are copied unchanged) */
@@ -41,9 +41,21 @@ export function verifySnapshot(snapshotDir, shownKeyOrKeys, { only = null } = {}
       if (!fs.existsSync(file)) { problems.push(`file missing: ${name.slice(0, 12)}`); continue; }
       if (only && !only.has(name)) { checked++; continue; }
       try {
-        const plain = decryptBlob(fs.readFileSync(file), localKey, size);
-        if (!crypto.createHash('sha256').update(plain).digest().equals(hash)) problems.push(`wrong hash: ${name.slice(0, 12)}`);
-      } catch (e) { problems.push(`${name.slice(0, 12)}: ${e.message}`); }
+        const bytes = fs.statSync(file).size;
+        if (bytes > STREAM_FROM) { // a big file is checked piece by piece, not read into memory whole
+          const fd = fs.openSync(file, 'r');
+          try {
+            checkBlobStreamed((off, len) => {
+              const b = Buffer.allocUnsafe(len); let got = 0;
+              while (got < len) { const n = fs.readSync(fd, b, got, len - got, off + got); if (!n) throw new Error('file is shorter than expected'); got += n; }
+              return b;
+            }, bytes, localKey, size, hash);
+          } finally { fs.closeSync(fd); }
+        } else {
+          const plain = decryptBlob(fs.readFileSync(file), localKey, size);
+          if (!crypto.createHash('sha256').update(plain).digest().equals(hash)) problems.push(`wrong hash: ${name.slice(0, 12)}`);
+        }
+      } catch (e) { problems.push(e.message === 'wrong hash' ? `wrong hash: ${name.slice(0, 12)}` : `${name.slice(0, 12)}: ${e.message}`); }
       checked++;
     }
   }

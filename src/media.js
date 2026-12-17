@@ -44,6 +44,51 @@ export function encryptBlob(plain) {
   return { name, blob, localKey, plainHash };
 }
 
+/** Files from this size on are encrypted and checked in pieces (see beginEncrypt), when the browser version can write them out piece by piece. */
+export const STREAM_FROM = 16 * 1048576;
+const PIECE = 4 * 1048576;
+
+/**
+ * The same result as encryptBlob(), made in pieces: the plain file is pushed in as it is read, the encrypted bytes go to `sink.write()` at once,
+ * so neither the plain nor the encrypted file is ever in memory as a whole (a 330 MB video took about 1.4 GB the other way and ended the page).
+ * @param {number} size  size of the plain file (needed in advance: the zero padding depends on it)
+ * @param {{write(bytes: Uint8Array): void, finish(): any, abort?(): void}} sink
+ */
+export function beginEncrypt(size, sink) {
+  const localKey = crypto.randomBytes(64), iv = crypto.randomBytes(16);
+  const hash = crypto.createHash('sha256');
+  const c = crypto.createCipheriv('aes-256-cbc', localKey.subarray(0, 32), iv);
+  const mac = crypto.createHmac('sha256', localKey.subarray(32));
+  let seen = 0;
+  const out = (bytes) => { if (bytes.length) { mac.update(bytes); sink.write(bytes); } };
+  out(iv);
+  return {
+    push(data) { seen += data.length; if (seen > size) throw new Error('The file is bigger than its size says'); hash.update(data); out(c.update(data)); },
+    finish() {
+      if (seen !== size) throw new Error('The file is smaller than its size says');
+      for (let left = paddedSize(size) - size; left > 0;) { const n = Math.min(left, PIECE); out(c.update(Buffer.alloc(n))); left -= n; } // zero padding up to the size class
+      out(c.final());
+      sink.write(mac.digest());
+      const plainHash = hash.digest();
+      return { name: sha256(plainHash, localKey).toString('hex'), localKey, plainHash, handle: sink.finish() };
+    },
+  };
+}
+
+/** Checks an encrypted attachment in pieces (HMAC, then decrypt and hash); `read(off, len)` returns bytes of the encrypted file. Throws on a mismatch. */
+export function checkBlobStreamed(read, total, localKey, size, plainHash) {
+  const mac = crypto.createHmac('sha256', localKey.subarray(32));
+  for (let off = 0; off < total - 32; off += PIECE) mac.update(read(off, Math.min(PIECE, total - 32 - off)));
+  if (!crypto.timingSafeEqual(mac.digest(), read(total - 32, 32))) throw new Error('Attachment: HMAC mismatch');
+  const d = crypto.createDecipheriv('aes-256-cbc', localKey.subarray(0, 32), read(0, 16));
+  const hash = crypto.createHash('sha256');
+  let got = 0;
+  const take = (bytes) => { const n = Math.min(bytes.length, size - got); if (n > 0) { hash.update(bytes.subarray(0, n)); got += n; } };
+  for (let off = 16; off < total - 32; off += PIECE) take(d.update(read(off, Math.min(PIECE, total - 32 - off))));
+  d.final();
+  if (got !== size || !hash.digest().equals(plainHash)) throw new Error('wrong hash');
+}
+
 export function decryptBlob(blob, localKey, size) {
   const mac = crypto.createHmac('sha256', localKey.subarray(32)).update(blob.subarray(0, blob.length - 32)).digest();
   if (!crypto.timingSafeEqual(mac, blob.subarray(blob.length - 32))) throw new Error('Attachment: HMAC mismatch');
@@ -160,8 +205,13 @@ function readCards(fsx, name) {
   return cards.length ? cards : null;
 }
 
-export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null, stash = null } = {}) {
+export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null, stash = null, stashStream = null, streamFrom = STREAM_FROM, log = null } = {}) {
   const fsx = openExport(exportDir);
+  // Progress for the debug report: counts and sizes only (never a name). If the browser ends the page for lack of memory, the last line
+  // says how far it got and how big the file was that it was reading.
+  const seen = { n: 0, bytes: 0, max: 0, loggedAt: 0 };
+  const mb = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+  const say = (text) => { try { log?.(text); } catch { /* logging never breaks an import */ } };
   const blobs = []; // { name, blob }
   const warnings = [];
   // Stickers from other apps belong to no Signal sticker pack; they get their own pseudo pack.
@@ -172,27 +222,47 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
   const body = (m, card = 0) => {
     const file = fsx.resolve(m.file);
     if (!file) { warnings.push(`Attachment missing from export: ${m.file}`); return null; }
-    let plain = fsx.read(file);
-    if (isVcardFile(m.file)) { // a shared contact becomes a Signal contact card
-      const cards = readCards(fsx, m.file);
-      if (cards) return contactBody([cards[card]]);
-      warnings.push(`Contact file could not be read, imported as a normal file: ${m.file}`);
+    const size = fsx.sizeOf?.(file) ?? 0;
+    if (size >= 16 * 1048576) say(`media: about to read file no. ${seen.n + 1}, ${mb(size)} (${seen.n} done, ${mb(seen.bytes)} so far${stashStream && size >= streamFrom ? ', in pieces' : ''})`);
+    // A big file is encrypted piece by piece and written out at once (browser version): it is never in memory as a whole.
+    const sink = size >= streamFrom && stashStream && typeof fsx.stream === 'function' && !isVcardFile(m.file) ? stashStream() : null;
+    let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length;
+    if (sink) {
+      const e = beginEncrypt(size, sink), head = []; let headLen = 0;
+      try {
+        fsx.stream(file, (piece) => { if (headLen < 262144) { const part = piece.subarray(0, 262144 - headLen); head.push(Buffer.from(part)); headLen += part.length; } e.push(piece); });
+      } catch (err) { try { sink.abort?.(); } catch { /* the original error is the one to show */ } throw err; }
+      const r = e.finish();
+      ({ name, localKey, plainHash } = r); length = size;
+      blobs.push({ name, blob: r.handle });
+      info = sniff(fileName, Buffer.concat(head)); // the type and the size of a picture come from the first bytes
+      voice = (m.voice ?? /-AUDIO-/.test(m.file)) && info.type.startsWith('audio/');
+      if (voice && info.type === 'audio/ogg' && !warnedVoice) { warnedVoice = true; warnings.push('Voice messages are not converted to AAC - they stay Ogg/Opus and may not play on iOS.'); }
+    } else {
+      plain = fsx.read(file);
+      if (isVcardFile(m.file)) { // a shared contact becomes a Signal contact card
+        const cards = readCards(fsx, m.file);
+        if (cards) return contactBody([cards[card]]);
+        warnings.push(`Contact file could not be read, imported as a normal file: ${m.file}`);
+      }
+      info = sniff(fileName, plain);
+      voice = (m.voice ?? /-AUDIO-/.test(m.file)) && info.type.startsWith('audio/');
+      if (voice && convertVoice && info.type === 'audio/ogg') {
+        const m4a = transcodeToM4a(plain, { scratchDir });
+        if (m4a) { plain = m4a; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
+        else if (!warnedVoice) { warnedVoice = true; warnings.push('Voice messages could not be converted to AAC (ffmpeg missing) - they stay Ogg/Opus and may not play on iOS.'); }
+      } else if (voice && !convertVoice && info.type === 'audio/ogg' && !warnedVoice) {
+        warnedVoice = true; warnings.push('Voice messages are not converted to AAC - they stay Ogg/Opus and may not play on iOS.');
+      }
+      const made = encryptBlob(plain);
+      ({ name, localKey, plainHash } = made); length = plain.length;
+      blobs.push({ name, blob: stash?.(made.blob) ?? made.blob }); // the browser version moves the bytes out of memory at once (see web/shims/fs.js)
     }
-    let fileName = m.file;
-    let info = sniff(fileName, plain);
-    const voice = (m.voice ?? /-AUDIO-/.test(m.file)) && info.type.startsWith('audio/');
-    if (voice && convertVoice && info.type === 'audio/ogg') {
-      const m4a = transcodeToM4a(plain, { scratchDir });
-      if (m4a) { plain = m4a; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
-      else if (!warnedVoice) { warnedVoice = true; warnings.push('Voice messages could not be converted to AAC (ffmpeg missing) - they stay Ogg/Opus and may not play on iOS.'); }
-    } else if (voice && !convertVoice && info.type === 'audio/ogg' && !warnedVoice) {
-      warnedVoice = true; warnings.push('Voice messages are not converted to AAC - they stay Ogg/Opus and may not play on iOS.');
-    }
-    const { name, blob, localKey, plainHash } = encryptBlob(plain);
-    blobs.push({ name, blob: stash?.(blob) ?? blob }); // the browser version moves the bytes out of memory at once (see web/shims/fs.js)
+    seen.n++; seen.bytes += length; seen.max = Math.max(seen.max, length);
+    if (seen.n % 25 === 0 || seen.bytes - seen.loggedAt >= 50 * 1048576) { seen.loggedAt = seen.bytes; say(`media: ${seen.n} files done, ${mb(seen.bytes)} read, largest ${mb(seen.max)}`); }
     const locator = cat(
       enc.bytes(1, crypto.randomBytes(64)),
-      enc.uint(3, plain.length, true),
+      enc.uint(3, length, true),
       enc.bytes(9, localKey),
       enc.bytes(10, plainHash),
     );

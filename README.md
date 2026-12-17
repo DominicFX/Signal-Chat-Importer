@@ -59,9 +59,12 @@ What is different from the desktop version:
   file storage (OPFS) while they are made, and the result is composed from slices of that file when you save, instead of keeping
   everything in memory. Measured in Chromium with an invented 419 MB export of 80 photos (whole browser, including the 419 MB of the
   export itself, which is held in memory): peak **1006 MB, down from 1371 MB** in 0.6.9; the part the import adds on top of the export went
-  from about 880 MB to about 510 MB. Not removed: a single huge file (a long video) is still read, encrypted and checked in memory
-  (roughly four to five times its size at the peak), and the export you drop in stays in memory. The old figure of 2.9 GB was measured
-  with one big video. **iPhone/Safari could not be tested here**; a tab that runs out of memory reloads by itself and everything
+  from about 880 MB to about 510 MB. **Big single files (16 MB and more) are encrypted and checked piece by piece since 0.7.2** (read
+  from the ZIP in 4 MB pieces, stored or compressed, and written to the browser's disk as they are made), so a long video is never in memory
+  whole. Measured with one invented 330 MB video: peak **980 MB for the whole browser, down from 2403 MB** (0.7.1). Before that, a single
+  330 MB video made a real iPhone end the page (the debug report showed it stopped while reading that file: it took about five times its
+  size in memory). This needs the browser's disk; without it, and for a dropped export *folder*, a big file is still read whole.
+  **iPhone/Safari could not be tested here**; a tab that runs out of memory reloads by itself and everything
   entered is gone. The page warns when an export is larger than 250 MB. Where the browser has no OPFS (or it fails, for example the disk
   is full) the media stay in memory as before. A single file in the result must be smaller than 4 GiB (ZIP limit).
 - **Save in parts.** Next to the ZIP button you can choose to get the result as several ZIPs of about 500 MB, 1 GB or 2 GB (default

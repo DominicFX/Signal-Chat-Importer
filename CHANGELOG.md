@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.2
+
+Big single files in the browser
+- A real iPhone ended the page while the import read a 330 MB video: the debug report of 0.7.1 showed the last step ("about to read file
+  no. 164, 330 MB"). Reading, hashing, padding, encrypting and joining one file held about five copies of it in memory.
+- Files of 16 MB and more are now **read in 4 MB pieces** from the ZIP (stored, or compressed with streaming inflate), **encrypted piece by
+  piece** (AES-CBC and HMAC with a running state) and **written to the browser's disk as they are made**; the check after writing reads
+  them back in pieces as well. The result is the same format (tests compare it with the one-piece version and with Node's AES).
+- Measured in Chromium with one invented 330 MB video: peak memory of the whole browser **2403 MB -> 980 MB**.
+- Not covered: a dropped export *folder* (its big files are still read whole), a browser without OPFS (memory as before), the desktop
+  version (plenty of memory there). Not tested on the iPhone itself.
+
+## 0.7.1
+
+Finding out why a phone ends the page
+- The debug report now says **where an earlier page ended** when a tab was ended by the system (no error, no "pagehide"): the last step, the last
+  media progress and a plain explanation. iPhones do not report memory, so the report shows what can be known instead: how many files and
+  MB were read, the size of a big file **before** it is read, how much sits on the browser's disk, how much the virtual file system holds in
+  memory after each main step, how much was read from a chosen file (every 100 MB), and the stages of saving the ZIP.
+- On iPhone and iPad the part size defaults to 500 MB (1 GB elsewhere).
+- This does not fix a crash by itself; it makes the next report show where it happens.
+
 ## 0.7.0
 
 Large chats in the browser

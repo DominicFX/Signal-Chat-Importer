@@ -16,8 +16,9 @@ const api = createApi({
   maxUploadBytes: 3 * 1024 ** 3,
   idleMinutes: 15,
   stash: (bytes) => __vfs.stash(bytes),   // new attachments go to the browser's disk (OPFS) at once, where there is one
+  stashStream: () => __vfs.stashStream(), // a big one is encrypted piece by piece and written to the arena as it is made
   onLock: () => { __vfs.wipe(); post({ event: 'locked' }); },
-  log: (text) => post({ event: 'log', text, heap: self.performance?.memory?.usedJSHeapSize }), // stages for the debug report (counts only)
+  log: (text) => post({ event: 'log', text: /^media:/.test(text) ? `${text} [browser disk ${(__vfs.arenaBytes() / 1048576).toFixed(0)} MB]` : text, heap: self.performance?.memory?.usedJSHeapSize }), // stages for the debug report (counts only)
 });
 
 const post = (m) => self.postMessage(m);
@@ -33,10 +34,13 @@ async function* chunks(file) {
 /** A ZIP byte source (see src/zipfs.js) that reads slices of a File when asked. Needs a worker: FileReaderSync is synchronous. */
 function blobSource(blob) {
   const reader = new FileReaderSync();
+  let total = 0, logged = 0; // how much was read from the chosen file: the debug report shows it in steps of 100 MB
   return {
     size: blob.size,
     read(off, len) {
       if (off < 0 || len < 0 || off + len > blob.size) throw new Error('ZIP file is truncated or damaged');
+      total += len;
+      if (total - logged >= 100 * 1048576) { logged = total; post({ event: 'log', text: `read: ${(total / 1048576).toFixed(0)} MB read so far from a chosen file of ${(blob.size / 1048576).toFixed(0)} MB` }); }
       return Buffer.from(reader.readAsArrayBuffer(blob.slice(off, off + len)));
     },
     close() {},
@@ -59,10 +63,14 @@ const ops = {
     const importing = path === '/api/import';
     if (importing) {
       rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true }); // a second run starts from a clean result
+      post({ event: 'log', text: `memory: the virtual file system holds ${(__vfs.memBytes() / 1048576).toFixed(0)} MB` });
       post({ event: 'log', text: `storage: ${(await __vfs.arenaOpen()) ? 'new attachments go to the browser\'s disk (OPFS)' : 'no OPFS here, new attachments stay in memory'}` });
     }
     try { return json(await api.call(path, body)); } catch (e) { throw Object.assign(new Error(e.message), { payload: errorOf(e) }); }
-    finally { if (importing) await __vfs.arenaClose(); }
+    finally {
+      if (importing) await __vfs.arenaClose();
+      if (/^\/api\/(backup|exports\/add|plan|import)$/.test(path)) post({ event: 'log', text: `memory: after ${path}, the virtual file system holds ${(__vfs.memBytes() / 1048576).toFixed(0)} MB` });
+    }
   },
 
   /** Stores a chosen ZIP in memory (like an upload in the desktop version) and returns its handle. */

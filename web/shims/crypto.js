@@ -42,6 +42,43 @@ export function pbkdf2Sync(password, salt, iterations, keylen, digest) {
   return wrap(pbkdf2(sha256, toBytes(password), toBytes(salt), { c: iterations, dkLen: keylen }));
 }
 
+/**
+ * AES-CBC in pieces, like node:crypto: update() returns the blocks that are complete, final() the rest (with PKCS#7 padding, as Node does).
+ * The IV of each piece is the last cipher block before it. Decrypting keeps the last block back until final() (it carries the padding).
+ * This is what lets a huge attachment be encrypted or checked without ever being in memory as a whole.
+ */
+class CbcStream {
+  constructor(key, iv, decrypt) { this.key = toBytes(key); this.iv = new Uint8Array(toBytes(iv)); this.decrypt = decrypt; this.rest = new Uint8Array(0); }
+  #run(blocks) {
+    if (!blocks.length) return Buffer.alloc(0);
+    const c = cbc(this.key, this.iv, { disablePadding: true });
+    if (this.decrypt) { const next = blocks.slice(blocks.length - 16); const out = c.decrypt(blocks); this.iv = next; return wrap(out); }
+    const out = c.encrypt(blocks); this.iv = out.slice(out.length - 16); return wrap(out);
+  }
+  update(d, enc) {
+    const data = toBytes(d, enc);
+    let all = data;
+    if (this.rest.length) { all = new Uint8Array(this.rest.length + data.length); all.set(this.rest); all.set(data, this.rest.length); }
+    let n = all.length - (all.length % 16);
+    if (this.decrypt && n === all.length && n > 0) n -= 16; // keep the last block: it holds the padding
+    this.rest = n === all.length ? new Uint8Array(0) : all.slice(n); // a copy: the caller may reuse its buffer
+    return this.#run(all.subarray(0, n));
+  }
+  final() {
+    if (this.decrypt) {
+      if (this.rest.length !== 16) throw new Error('bad decrypt');
+      const out = this.#run(this.rest); this.rest = new Uint8Array(0);
+      const pad = out[out.length - 1];
+      if (pad < 1 || pad > 16) throw new Error('bad decrypt');
+      return out.subarray(0, out.length - pad);
+    }
+    const pad = 16 - (this.rest.length % 16), last = new Uint8Array(this.rest.length + pad);
+    last.set(this.rest); last.fill(pad, this.rest.length);
+    this.rest = new Uint8Array(0);
+    return this.#run(last);
+  }
+}
+
 /** update() collects, final() returns everything: callers here only ever join the two results. */
 class Stream {
   constructor(run) { this.run = run; this.parts = []; }
@@ -50,7 +87,7 @@ class Stream {
 }
 
 function make(alg, key, iv, decrypt) {
-  if (alg === 'aes-256-cbc') { const c = cbc(toBytes(key), toBytes(iv)); return new Stream((d) => (decrypt ? c.decrypt(d) : c.encrypt(d))); }
+  if (alg === 'aes-256-cbc') return new CbcStream(key, iv, decrypt);
   if (alg === 'aes-256-ctr') { const c = ctr(toBytes(key), toBytes(iv)); return new Stream((d) => (decrypt ? c.decrypt(d) : c.encrypt(d))); }
   throw new Error(`Cipher not available in the browser build: ${alg}`);
 }

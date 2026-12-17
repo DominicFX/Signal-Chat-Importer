@@ -115,12 +115,15 @@ const stamp = () => new Date().toISOString().slice(0, 10);
 async function saveZip(progress, partMb = 0) {
   onProgress = progress;
   try {
+    say('sci-log', { text: `save: composing the ZIP (${partMb ? `parts of about ${partMb} MB` : 'one ZIP'})` });
     const blobs = await call('zip', { partBytes: partMb * 1_000_000 }); // one Blob, or several when parts were asked for
+    say('sci-log', { text: `save: ${blobs.length} ZIP(s) composed, ${blobs.map((b) => (b.size / 1048576).toFixed(0) + ' MB').join(', ')}; handing them to the browser` });
     const day = stamp();
     const parts = blobs.map((blob, i) => ({ url: URL.createObjectURL(blob), size: blob.size, name: blobs.length > 1 ? `SignalBackups-${day}-part${i + 1}of${blobs.length}.zip` : `SignalBackups-${day}.zip` }));
     if (parts.length === 1) { // one file: saved at once; with parts the page offers one link per part (a browser only allows a download per tap)
       const a = document.createElement('a'); a.href = parts[0].url; a.download = parts[0].name; a.hidden = true;
       document.body.append(a); a.click(); setTimeout(() => a.remove(), 1000);
+      say('sci-log', { text: 'save: the download was started' });
     }
     setTimeout(() => parts.forEach((p) => URL.revokeObjectURL(p.url)), 6 * 60 * 60 * 1000); // long enough for a slow save of a big file
     return { parts };

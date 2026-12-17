@@ -1,5 +1,5 @@
 // `node:zlib` for the browser build (fflate, synchronous): gzip, gunzip, raw inflate and CRC-32.
-import { gzipSync as gz, inflateSync as inflate } from 'fflate';
+import { gzipSync as gz, inflateSync as inflate, Inflate } from 'fflate';
 import { Buffer } from 'buffer';
 
 const wrap = (u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -27,6 +27,15 @@ export const inflateRawSync = (data, opt = {}) => {
   return wrap(out);
 };
 
+/**
+ * Raw inflate in pieces: push() the compressed data as it is read, `onData` gets the unpacked bytes (synchronously). Lets a big file be
+ * unpacked without ever holding it whole. Not in Node's zlib; the code that uses it checks for it.
+ */
+export function inflateRawStream(onData) {
+  const inf = new Inflate((chunk) => { if (chunk.length) onData(wrap(chunk)); });
+  return { push(data, final = false) { inf.push(data, final); } };
+}
+
 const TABLE = (() => { const t = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();
 export function crc32(data, start = 0) {
   let c = ~start;
@@ -34,4 +43,4 @@ export function crc32(data, start = 0) {
   return ~c >>> 0;
 }
 
-export default { gzipSync, gunzipSync, inflateRawSync, crc32 };
+export default { gzipSync, gunzipSync, inflateRawSync, inflateRawStream, crc32 };

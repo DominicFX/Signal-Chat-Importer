@@ -33,7 +33,7 @@ export const LOCALES = {
     encryptionNotice: /Ende-zu-Ende-verschlüsselt/,
     poll: { header: /^ABSTIMMUNG:\s*$/, option: /^OPTION: (.*) \((\d+)\s+Stimmen?\)\s*$/ },
     // "Beendet" = a call that was connected and then ended (an assumption: the export names no duration).
-    accepted: /entgegengenommen|angenommen|beendet|dauer|\d+:\d{2}|\bmin\b|\bsek\b/,
+    accepted: /entgegengenommen|angenommen|beendet|dauer|\d+:\d{2}|\bstd\b|\bmin\b|\bsek\b/, // "1 Std.", "5 Min.", "30 Sek.": a call with a duration was connected
     missed: /keine antwort|verpasst|nicht beantwortet|fokus/,
     rejected: /abgelehnt|besetzt|nicht erreichbar|fehlgeschlagen/,
   },
@@ -48,7 +48,7 @@ export const LOCALES = {
     groupSystem: /^You (created group|changed (this group's icon|the group description|the subject)|were added|added .+|removed .+)/,
     encryptionNotice: /end-to-end encrypted/i,
     poll: { header: /^POLL:\s*$/, option: /^OPTION: (.*) \((\d+)\s+votes?\)\s*$/ },
-    accepted: /answered|duration|\d+:\d{2}|\bmin\b|\bsec\b/,
+    accepted: /answered|duration|\d+:\d{2}|\bhrs?\b|\bhours?\b|\bmin\b|\bsec\b/,
     missed: /no answer|missed|unanswered/,
     rejected: /declined|busy|unavailable|failed/,
   },

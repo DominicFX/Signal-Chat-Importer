@@ -8,7 +8,7 @@ import { removeChats, mediaNames } from '../src/remove.js';
 import { findSnapshots } from '../src/zip.js';
 import { parse, get, build } from '../src/protobuf.js';
 import { prepareExport, runJobs } from '../src/pipeline.js';
-import { validateMain } from '../src/validate.js';
+import { validateMain } from './helpers/libsignal.js';
 import { verifySnapshot } from '../src/verify.js';
 import { mkTmp } from './helpers/tmp.js';
 import { makeBackup } from './helpers/mergeFixture.js';

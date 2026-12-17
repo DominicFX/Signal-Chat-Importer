@@ -1,4 +1,4 @@
-# Security headers of the site (format of Cloudflare's static assets; other servers need the same headers set their own way).
+# Security headers of the site (the format of a static-asset `_headers` file).
 # The whole site loads nothing from third parties. The importer page may not open ANY network connection
 # (connect-src 'none'): it only reads the files you choose, in your browser, and hands you the result.
 /*

@@ -2,7 +2,7 @@
 // Field numbers come from Signal's Backup.proto; they were cross-checked against the data of a real
 // test backup and are validated by libsignal when writing.
 import crypto from 'node:crypto';
-import { parse, get, enc, cat } from './protobuf.js';
+import { parse, get, enc, cat, build } from './protobuf.js';
 import { UserError } from './errors.js';
 import { pollBody, pollFitsSignal } from './bodies.js';
 import { textBody, plainText } from './format.js';
@@ -20,6 +20,19 @@ const clean = (t) => stripBidi(plainText((t ?? '').normalize('NFC').replace(/\r\
 /** Comparable fingerprint of a message: who, which second, what kind (and the text for plain text messages). */
 export function messageKey(authorId, dateSent, kind, text = '') {
   return `${authorId}|${second(dateSent)}|${kind}${kind === 'text' || kind === 'poll' ? '|' + clean(text) : ''}`;
+}
+
+/** "sender|time" of every message of a chat (any kind): the times that are already taken. */
+function sentTimes(frames, chatId) {
+  const set = new Set();
+  frames.forEach((raw, i) => {
+    if (i === 0) return;
+    const top = parse(raw)[0];
+    if (top.f !== 4) return;
+    const item = parse(top.v);
+    if (get(item, 1) === chatId) set.add(`${get(item, 2)}|${get(item, 3)}`);
+  });
+  return set;
 }
 
 export function existingKind(item) {
@@ -57,6 +70,97 @@ export function existingKeys(frames, chatId) {
     keys.set(key, (keys.get(key) ?? 0) + 1);
   }
   return keys;
+}
+
+/**
+ * The messages of a chat as a list (one entry per message that has a known kind). `raw` is the frame itself: it is
+ * the identity by which an updated message replaces the old one.
+ */
+/**
+ * Puts the messages of the given chats in time order inside the frame list (each message takes the place of another message of
+ * the same chat, so every other frame stays where it is). Imports add older messages behind newer ones, and two exports of one
+ * person are written one after the other; Signal's own backups list a chat's messages oldest first, so the result does too.
+ * @returns {Map<bigint, number>} chat id -> how many messages had to move
+ */
+export function sortChatItems(frames, chatIds) {
+  const slots = new Map([...chatIds].map((id) => [id, []]));
+  frames.forEach((raw, i) => {
+    if (i === 0) return;
+    const top = parse(raw)[0];
+    if (top.f !== 4) return;
+    const item = parse(top.v), id = get(item, 1);
+    if (slots.has(id)) slots.get(id).push({ i, t: get(item, 3) ?? 0n, raw });
+  });
+  const moved = new Map();
+  for (const [id, list] of slots) {
+    const sorted = [...list].sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : a.i - b.i));
+    let n = 0;
+    list.forEach((slot, k) => { if (sorted[k].raw !== slot.raw) { frames[slot.i] = sorted[k].raw; n++; } });
+    moved.set(id, n);
+  }
+  return moved;
+}
+
+export function existingItems(frames, chatId) {
+  const list = [];
+  frames.forEach((raw, i) => {
+    if (i === 0) return;
+    const top = parse(raw)[0];
+    if (top.f !== 4) return;
+    const item = parse(top.v);
+    if (get(item, 1) !== chatId) return;
+    const k = existingKind(item);
+    if (!k) return;
+    const authorId = get(item, 2), dateSent = get(item, 3);
+    list.push({ raw, item, authorId, dateSent, kind: k[0], text: k[1], key: messageKey(authorId, dateSent, k[0], k[1]), used: false });
+  });
+  return list;
+}
+
+const DIRECTION = new Set([8, 9, 10]);
+
+/** What decides whether a message "changed": sender, direction, kind, the text with its formatting, the state of a call. */
+function signature(item) {
+  const dir = item.find((x) => DIRECTION.has(x.f))?.f;
+  let body = '';
+  const std = get(item, 11), upd = get(item, 15);
+  if (std) body = (get(parse(std), 2) ?? Buffer.alloc(0)).toString('hex');
+  else if (upd && get(parse(upd), 7)) { const c = parse(get(parse(upd), 7)); body = `${get(c, 2)}|${get(c, 3)}|${get(c, 4)}`; }
+  return `${get(item, 2)}|${dir}|${existingKind(item)?.[0]}|${body}`;
+}
+
+/**
+ * The updated message: everything that the program builds comes from the new version; everything that only Signal
+ * knows stays: the delivery and read state of the old message (when the direction is the same), the exact time (when
+ * it is the same second), the timer fields, and the extra parts of a text message (quote, link preview, reactions).
+ */
+function carryOver(old, fresh) {
+  const oldDir = old.item.find((x) => DIRECTION.has(x.f));
+  const out = [];
+  for (const x of fresh) {
+    if (DIRECTION.has(x.f) && oldDir && oldDir.f === x.f) out.push(oldDir);
+    else if (x.f === 3 && old.dateSent !== undefined && second(old.dateSent) === second(x.v)) out.push({ f: 3, w: 0, v: old.dateSent });
+    else if (x.f === 11 && get(old.item, 11)) {
+      const nf = parse(x.v);
+      const extra = parse(get(old.item, 11)).filter((y) => y.f !== 2 && y.f !== 3 && !nf.some((z) => z.f === y.f));
+      out.push({ f: 11, w: 2, v: build([...nf, ...extra]) });
+    } else out.push(x);
+  }
+  for (const x of old.item) if ([4, 5, 7].includes(x.f) && !fresh.some((y) => y.f === x.f)) out.push(x);
+  return out;
+}
+
+/** The first media pointer of an old message: its file name and size (null if there is none). */
+function oldPointer(item) {
+  const std = get(item, 11);
+  const att = std ? get(parse(std), 3) : null;
+  const ptr = att ? get(parse(att), 1) : null;
+  if (!ptr) return null;
+  const f = parse(ptr);
+  const name = get(f, 7);
+  const loc = get(f, 13);
+  const size = loc ? get(parse(loc), 3) : undefined;
+  return { name: name ? name.toString('utf8') : '', size };
 }
 
 /** Next free recipient and chat ids of a frame list. */
@@ -120,67 +224,141 @@ function chatItem({ chatId, authorId, dateSent, direction, recipients, body }) {
  *        For a group chat: `members` are the other members (recipient ids), `authors` maps the sender names of the export to members.
  * @param {object[]} messages  normalized messages (see src/sources/README.md)
  * @param {(msg: object) => (Buffer|null)} attachmentBody  optional: builds the message body for attachments
+ * @param {{content?: object, update?: boolean}} options  `update`: a message that is already in the chat is not only skipped but
+ *        updated if the program now builds it differently (see README, "Updating imported chats"). Returned in `replace`: old frame -> new frame.
  */
-export function buildFrames(frames, target, messages, attachmentBody = null, { content = null } = {}) {
+export function buildFrames(frames, target, messages, attachmentBody = null, { content = null, update = false, tally = null, diag = null } = {}) {
   const { chatId, selfId, contactId, group } = target;
-  const seen = existingKeys(frames, chatId);
+  const olds = existingItems(frames, chatId);
+  const byKey = new Map();
+  for (const o of olds) { if (!byKey.has(o.key)) byKey.set(o.key, []); byKey.get(o.key).push(o); }
   const out = [];
+  const replace = new Map();
   // Times that real messages of this list use: extra contact cards must not land on one of them.
-  const taken = new Set(messages.map((x) => x.ts));
-  const stats = { text: 0, attachment: 0, contact: 0, poll: 0, call: 0, deleted: 0, pollAsText: 0, skippedExisting: 0, skippedOther: 0, skippedFiltered: 0 };
+  // Signal holds one message per sender and sent time (in milliseconds) in a chat; a second message with the same sender and time is
+  // confused with the first (a photo can then show up twice). A WhatsApp export knows only whole seconds, and photos sent together share
+  // one, so every new message gets its own millisecond: the first keeps the time, the next ones come 1 ms later (in the order of the export).
+  const used = sentTimes(frames, chatId);
+  const freeTime = (authorId, t) => { let x = BigInt(t); while (used.has(`${authorId}|${x}`)) x++; used.add(`${authorId}|${x}`); return x; };
+  const stats = { text: 0, attachment: 0, contact: 0, poll: 0, call: 0, deleted: 0, pollAsText: 0, skippedExisting: 0, skippedOther: 0, skippedFiltered: 0, updated: 0, keptEdited: 0, matchedExact: 0, matchedNear: 0, matchedPaired: 0 };
+  const recipients = group ? group.members : [contactId];
+  // Debug page only: what became of every message of the export (by its time), so that a report can show it month by month.
+  const note = (what, ts) => { if (tally) tally(what, ts); };
 
+  // Pass 1: what every message is, and which old message it is exactly (sender, second, kind, text).
+  let list = [];
   for (const raw of messages) {
-    if (raw.kind === 'system' || raw.kind === 'empty') { stats.skippedOther++; continue; }
+    if (raw.kind === 'system' || raw.kind === 'empty') { stats.skippedOther++; note('skipped', raw.ts); continue; }
     // Calls in a group are group calls, which this tool does not create: keep the line as text.
     const m = group && raw.kind === 'call' ? { ...raw, kind: 'text' } : raw;
-    if (isLeftOut(content, m)) { stats.skippedFiltered++; continue; } // not written and, above all, not read: its file stays unloaded
+    if (isLeftOut(content, m)) { stats.skippedFiltered++; note('filtered', m.ts); continue; } // not written and, above all, not read: its file stays unloaded
     // A poll becomes a native Signal poll if it fits (2-10 options, no votes), otherwise it stays readable text.
     const nativePoll = m.kind === 'poll' && pollFitsSignal(m.poll);
     const kind = m.kind === 'poll' && !nativePoll ? 'text' : m.kind;
     const isContact = kind === 'attachment' && attachmentBody?.kindOf?.(m) === 'contact';
     const direction = kind === 'call' ? 'directionless' : (m.outgoing ? 'outgoing' : 'incoming');
     const authorId = kind === 'call' || m.outgoing ? selfId : (group ? group.authors.get(m.sender) : contactId);
-    if (authorId === undefined) { stats.skippedOther++; stats.unmappedSender = (stats.unmappedSender ?? 0) + 1; continue; }
+    if (authorId === undefined) { stats.skippedOther++; stats.unmappedSender = (stats.unmappedSender ?? 0) + 1; note('skipped', m.ts); continue; }
     const dateSent = BigInt(m.ts);
     const key = messageKey(authorId, dateSent, isContact ? 'contact' : kind === 'attachment' ? 'media' : kind, kind === 'poll' ? m.poll.question : m.text);
-    if ((seen.get(key) ?? 0) > 0) { seen.set(key, seen.get(key) - 1); stats.skippedExisting++; continue; }
+    const old = byKey.get(key)?.find((o) => !o.used) ?? null;
+    if (old) {
+      old.used = true; stats.matchedExact++;
+      if (!update) { stats.skippedExisting++; note('existing', m.ts); continue; }
+    }
+    list.push({ m, kind, isContact, direction, authorId, dateSent, key, old });
+  }
 
-    let body, counted = isContact ? 'contact' : kind;
+  // Pass 1b: a text that matched nothing exactly may be the same message with a time that is 1-2 seconds off - two exports of one chat from
+  // different phones do that (a real report: 150 of 2949 texts). The same sender and the same text within 2 seconds is the same message;
+  // an old message is used once, and the exact matches above come first, so two identical texts sent a second apart stay two messages.
+  for (const e of list) {
+    if (e.old || e.kind !== 'text') continue;
+    for (const d of [1, -1, 2, -2]) {
+      const o = byKey.get(messageKey(e.authorId, e.dateSent + BigInt(d * 1000), 'text', e.m.text))?.find((x) => !x.used);
+      if (o) { o.used = true; e.near = true; stats.matchedNear++; break; }
+    }
+  }
+  list = list.filter((e) => { if (!e.near) return true; stats.skippedExisting++; note('existing', e.m.ts); return false; }); // already there: nothing to add or change
+
+  // Pass 2 (update only): a message that matched nothing exactly may still be an old message that was read differently
+  // before: same second and same sender (a call may also be an old text line of the other side).
+  const bySecond = new Map();
+  if (update) {
+    for (const o of olds) { const k = String(second(o.dateSent)); if (!bySecond.has(k)) bySecond.set(k, []); bySecond.get(k).push(o); }
+  }
+  const pair = (e) => {
+    const c = bySecond.get(String(second(e.dateSent)))?.find((o) => !o.used && (o.authorId === e.authorId || o.kind === 'call' || e.kind === 'call'));
+    if (c) c.used = true;
+    return c ?? null;
+  };
+
+  // Pass 3: build.
+  for (const e of list) {
+    const { m, kind, isContact, direction, authorId, dateSent } = e;
+    let old = e.old;
+    if (!old && update) { old = pair(e); if (old) stats.matchedPaired++; }
+    const counted = isContact ? 'contact' : kind;
+    if (old && get(old.item, 6) !== undefined) { stats.keptEdited++; note('existing', m.ts); continue; } // a message with an edit history is Signal's own now
+    if (old && (old.kind === 'contact' && isContact || old.kind === 'deleted' && kind === 'deleted' || old.kind === 'poll' && kind === 'poll')) { stats.skippedExisting++; note('existing', m.ts); continue; }
+
+    const sentAt = old ? dateSent : freeTime(authorId, dateSent); // an updated message keeps the time it has
+    let body, rebuilt = false;
     if (kind === 'text') {
       body = enc.msg(11, [textBody(m.rich ?? m.text, { always: true })]);
-      if (m.kind === 'poll') stats.pollAsText++;
+      if (m.kind === 'poll' && !old) stats.pollAsText++;
     } else if (kind === 'poll') {
       body = pollBody(m.poll);
     } else if (kind === 'deleted') {
       body = enc.msg(14, []);
     } else if (kind === 'call') {
-      const callId = BigInt('0x' + crypto.randomBytes(8).toString('hex'));
+      // an updated call keeps its call id
+      const old7 = old && get(old.item, 15) ? get(parse(get(old.item, 15)), 7) : null;
+      const callId = old7 ? get(parse(old7), 1) : BigInt('0x' + crypto.randomBytes(8).toString('hex'));
       body = enc.msg(15, [enc.msg(7, [
         enc.uint(1, callId),
         enc.uint(2, m.video ? CALL_TYPE.video : CALL_TYPE.audio),
         enc.uint(3, m.outgoing ? CALL_DIRECTION.outgoing : CALL_DIRECTION.incoming),
         enc.uint(4, CALL_STATE[m.callState]),
-        enc.uint(5, dateSent),
+        enc.uint(5, sentAt),
         enc.bool(6, true),
       ])]);
     } else if (kind === 'attachment') {
-      body = attachmentBody ? attachmentBody(m) : null;
-      if (!body) { stats.skippedOther++; continue; }
-    } else { stats.skippedOther++; continue; }
+      if (old && old.kind === 'media' && !isContact) {
+        // The file is already in the backup: keep it (no new encryption, no second copy) unless the export has another file now.
+        if (get(old.item, 13)) { stats.skippedExisting++; note('existing', m.ts); continue; } // a sticker stays as it is
+        const ptr = oldPointer(old.item);
+        const info = attachmentBody?.fileInfo?.(m) ?? null;
+        const sameName = !info || !ptr || ptr.name === info.name || ptr.name === info.name.replace(/\.[^.]+$/, '') + '.m4a';
+        const sameSize = !info || !ptr || ptr.name !== info.name || !info.size || ptr.size === undefined || ptr.size === BigInt(info.size);
+        if (ptr && sameName && sameSize) {
+          const oldStd = parse(get(old.item, 11));
+          body = enc.msg(11, [m.text ? textBody(m.rich ?? m.text) : null, build(oldStd.filter((x) => x.f !== 2))]);
+        }
+      }
+      if (!body) { body = attachmentBody ? attachmentBody(m) : null; rebuilt = true; }
+      if (!body) { stats.skippedOther++; note('skipped', m.ts); continue; }
+    } else { stats.skippedOther++; note('skipped', m.ts); continue; }
 
-    out.push(chatItem({ chatId, authorId, dateSent, direction, recipients: group ? group.members : [contactId], body }));
-    stats[counted]++;
+    const frame = chatItem({ chatId, authorId, dateSent: sentAt, direction, recipients, body });
+    if (old) {
+      const merged = carryOver(old, parse(get(parse(frame), 4)));
+      if (!rebuilt && signature(merged) === signature(old.item)) { stats.skippedExisting++; note('existing', m.ts); continue; } // nothing new to say
+      replace.set(old.raw, enc.msg(4, [build(merged)]));
+      stats.updated++; note('updated', m.ts);
+    } else {
+      out.push(frame);
+      stats[counted]++; note('added', m.ts);
+      if (diag) diag({ m, kind, isContact, authorId, dateSent }, olds); // debug page: how does this new message relate to the old ones?
+    }
     // A .vcf with several cards: Signal restores only ONE card per message (it merged two people into one card),
     // so every further card becomes its own message a few milliseconds later, on a free time.
     if (isContact) {
-      let t = m.ts;
       for (let i = 1, n = attachmentBody.cardCount?.(m) ?? 1; i < n; i++) {
-        do { t++; } while (taken.has(t));
-        taken.add(t);
-        out.push(chatItem({ chatId, authorId, dateSent: BigInt(t), direction, recipients: group ? group.members : [contactId], body: attachmentBody(m, i) }));
+        out.push(chatItem({ chatId, authorId, dateSent: freeTime(authorId, m.ts), direction, recipients, body: attachmentBody(m, i) }));
         stats.contact++;
       }
     }
   }
-  return { frames: out, stats };
+  return { frames: out, stats, replace };
 }

@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { UserError } from './errors.js';
 import { deriveKeys, newKeys, readFrames, summarize, writeSnapshot } from './backup.js';
-import { buildFrames, createContactChat, phoneDigits } from './importer.js';
+import { buildFrames, createContactChat, existingItems, phoneDigits, sortChatItems } from './importer.js';
 import { mergeChats } from './merge.js';
 import { removeChats } from './remove.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
-import { ZipFS, openExport } from './zipfs.js';
+import { loadValidator } from './validate.js';
+import { ZipFS, openExport, openSourceExport } from './zipfs.js';
+import { kindCounts, messageKinds, lineShapes, makeTally, monthCounts, mediaChecks, makeCompare, dayGaps, orderInfo } from './debugInfo.js';
 import { detectSource } from './sources/index.js';
 
 /**
@@ -40,7 +42,7 @@ function mirrorFiles(srcFilesDir, dstFilesDir, skip = null) {
  * @param {string|{buffer: Buffer}|{zipSource: object}} exportPath a path, `{ buffer }` for a ZIP held in memory, or `{ zipSource }` for any random-access byte source
  */
 export async function prepareExport(exportPath, sourceId = 'auto') {
-  const root = exportPath?.zipSource ? ZipFS.fromSource(exportPath.zipSource) : exportPath?.buffer ? ZipFS.fromBuffer(exportPath.buffer) : openExport(exportPath);
+  const root = exportPath?.zipSource ? openSourceExport(exportPath.zipSource) : exportPath?.buffer ? ZipFS.fromBuffer(exportPath.buffer) : openExport(exportPath);
   try {
     const { source, dir } = detectSource(root, sourceId);
     // `dir` may be a wrapper around the ZIP (a protected export holding its keys): lock it too, so no key outlives the export
@@ -72,8 +74,8 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  * @param {bigint[]} [o.removals]  chats to remove after the imports and merges (with their messages and media; used by the debug page)
  * @param {string} [o.rekey]  write the new backup under this NEW recovery key (the original keeps its key)
  * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
- * @param {Function|null} [o.validate]  checks the written `main` file (default: libsignal's validator, which needs Node);
- *                                 null = do not validate (the browser version, which has no native libsignal)
+ * @param {Function|null} [o.validate]  checks the written `main` file (default: the validator named in SCI_VALIDATOR, if any; see validate.js)
+ *                                 null = do not validate (the browser version)
  * @param {Function|null} [o.stashStream]  browser version: returns a writer for one big new attachment (encrypted piece by piece), or null
  * @param {Function|null} [o.stash]  browser version: takes the encrypted bytes of a new attachment and returns a stand-in that lives outside the memory
  * @param {boolean} [o.verifyNewOnly]  only decrypt the NEW attachments again (default: all of them, old ones included)
@@ -82,7 +84,14 @@ export async function runJobs(o) {
   const dryRun = !o.outDir;
   const log = (text) => { try { o.log?.(text); } catch { /* logging never breaks an import */ } }; // counts and stages only, never names or message text
   log(`${dryRun ? 'preview' : 'import'}: ${o.jobs.length} export(s), ${(o.merges ?? []).length} merge(s), ${(o.removals ?? []).length} removal(s)${o.rekey ? ', new key' : ''}`);
+  // Debug page only (o.debug): more detail in the log - counts, the shape of lines that are not messages, times. Never a name or a text.
+  const dbg = o.debug ? { shapes: o.debug.shapes !== false, samples: !!o.debug.samples } : null;
+  const clock = () => globalThis.performance?.now?.() ?? Date.now();
+  const lap = (label, t0) => { if (dbg) log(`debug: ${label} took ${Math.round(clock() - t0)} ms`); };
+  const touched = new Set();
+  let tStep = clock();
   const { k, frames } = o.session ?? inspectBackup(o.snapshotDir, o.key);
+  lap('reading the backup', tStep);
   const working = [...frames];
   let summary = summarize(working);
   const blobs = [], warnings = [], results = [];
@@ -95,6 +104,17 @@ export async function runJobs(o) {
     try {
       const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null, password: job.password ?? null });
       log(`job ${results.length}/${o.jobs.length}: export read, ${loaded.messages.length} messages`);
+      if (dbg) {
+        const at = `debug: job ${results.length}`;
+        log(`${at}: messages by kind as read ${JSON.stringify(messageKinds(loaded.messages))}, senders ${loaded.senders?.length ?? '?'}, ${loaded.isGroup ? 'group' : '1:1'}, source ${job.source?.id}`);
+        if (dbg.shapes) {
+          const ls = lineShapes(loaded.messages, [...(loaded.senders ?? []), loaded.groupName].filter(Boolean), { samples: dbg.samples });
+          for (const [shape, n] of ls.shapes) log(`${at}: line shape x${n}: ${shape}`);
+          if (ls.others) log(`${at}: ${ls.others} more line shapes not listed`);
+          for (const [shape, text] of ls.samples) log(`${at}: sample of "${shape}": ${text}`);
+        }
+      }
+      if (dbg) { const g = dayGaps(loaded.messages.map((x) => x.ts)); log(`${`debug: job ${results.length}`}: stretches of 3+ days without a message in the export: ${g.total ? g.list.join(', ') + (g.total > g.list.length ? ` and ${g.total - g.list.length} more` : '') : 'none'}`); }
       if (!loaded.me) throw new UserError('noMe');
       let chat;
       if (loaded.isGroup && job.target.mode !== 'existing') throw new UserError('newGroup');
@@ -134,9 +154,20 @@ export async function runJobs(o) {
         if (!members.length) throw new UserError('noMembers');
         target.group = { members: members.map((m) => m.id), authors };
       }
-      const { frames: added, stats } = buildFrames(working, target, loaded.messages, media.body, { content: job.content });
+      const before = dbg ? kindCounts(working, chat.chatId) : null;
+      tStep = clock();
+      const mt = dbg ? makeTally() : null, cmp = dbg ? makeCompare() : null;
+      const { frames: added, stats, replace } = buildFrames(working, target, loaded.messages, media.body, { content: job.content, update: !!job.update, tally: mt?.tally, diag: cmp?.compare });
+      if (replace.size) for (let i = 0; i < working.length; i++) { const r = replace.get(working[i]); if (r) working[i] = r; } // updated messages take the place of the old ones
       working.push(...added);
       blobs.push(...media.blobs);
+      touched.add(chat.chatId);
+      if (dbg) {
+        lap(`job ${results.length}: building the messages and media`, tStep);
+        log(`debug: job ${results.length}: chat #${chat.chatId} (${chat.recipient?.type ?? '?'}) before ${JSON.stringify(before)} after ${JSON.stringify(kindCounts(working, chat.chatId))}; matched exactly ${stats.matchedExact}, within 2 s ${stats.matchedNear ?? 0}, paired by second ${stats.matchedPaired}, new frames ${added.length}, replaced ${replace.size}, mode ${job.target.mode}${res.mergedIntoNewChat ? ' (into the chat an earlier export made)' : ''}`);
+      }
+      if (cmp && cmp.counts().length) log(`debug: job ${results.length}: new messages written next to old ones of the chat, by how they relate to what is at that time: ${JSON.stringify(Object.fromEntries(cmp.counts()))}`);
+      if (mt) for (const [month, row] of mt.months()) log(`debug: job ${results.length}: month ${month} of the export: ${JSON.stringify(row)}`);
       log(`job ${results.length}/${o.jobs.length}: ${added.length} frames built, ${media.blobs.length} media files, stats ${JSON.stringify(stats)}`);
       warnings.push(...loaded.warnings, ...media.warnings);
       Object.assign(res, { ok: true, stats, targetName: chat.recipient?.name });
@@ -174,11 +205,29 @@ export async function runJobs(o) {
   let newKey = null;
   if (o.rekey) { try { newKey = newKeys(o.rekey); } catch (e) { removal = removal ?? { ok: true }; Object.assign(removal, { ok: false, error: e.message, code: e.code, params: e.params }); } }
   const out = { results, merges, removal, rekeyed: !!newKey, total, warnings: [...new Set(warnings)] };
+  { // messages in time order inside every chat that was written to
+    const alive = new Set(summarize(working).chats.map((c) => c.chatId));
+    const ids = [...touched].filter((id) => alive.has(id));
+    if (dbg) for (const id of ids) log(`debug: order before sorting: chat #${id} ${JSON.stringify(orderInfo(working, id))}`);
+    const moved = sortChatItems(working, ids);
+    if (dbg) for (const [id, n] of moved) log(`debug: order: chat #${id} ${n} message(s) moved into time order`);
+  }
+  if (dbg) { // what each chat that was written to holds at the end (after merges and removals), as counts
+    const alive = new Set(summarize(working).chats.map((c) => c.chatId));
+    for (const id of touched) log(`debug: end result: chat #${id} ${alive.has(id) ? JSON.stringify(kindCounts(working, id)) : 'no longer exists (merged away or removed)'}`);
+    for (const id of touched) if (alive.has(id)) {
+      log(`debug: end result: chat #${id} media checks ${JSON.stringify(mediaChecks(working, id))}`);
+      const g = dayGaps(existingItems(working, id).map((x) => x.dateSent));
+      log(`debug: end result: chat #${id} stretches of 3+ days without a message: ${g.total ? g.list.join(', ') + (g.total > g.list.length ? ` and ${g.total - g.list.length} more` : '') : 'none'}`);
+      for (const [month, row] of monthCounts(working, id)) log(`debug: end result: chat #${id} month ${month}: ${JSON.stringify(row)}`);
+    }
+  }
   if (dryRun) return out;
   if (results.some((r) => !r.ok) || merges.some((r) => !r.ok) || (removal && !removal.ok)) return { ...out, aborted: true }; // one failure: nothing is written
   if (!results.some((r) => r.ok) && !merges.some((r) => r.ok) && !removal && !newKey) return out;
 
   log(`write: ${working.length} frames, ${blobs.length} new media files`);
+  tStep = clock();
   // Output goes to its own folder; the originals stay untouched.
   const parent = path.dirname(o.snapshotDir);
   const outParent = path.join(o.outDir, 'SignalBackups');
@@ -190,16 +239,30 @@ export async function runJobs(o) {
     fs.writeFileSync(path.join(d, name), blob, { mode: 0o600 });
   }
   log('write: media files copied, writing the snapshot');
+  lap('copying the media files', tStep); tStep = clock();
   const oldIndex = fs.existsSync(path.join(o.snapshotDir, 'files')) ? fs.readFileSync(path.join(o.snapshotDir, 'files')) : Buffer.alloc(0);
   const keptIndex = !dropMedia?.size ? oldIndex : Buffer.concat(Array.from({ length: Math.floor(oldIndex.length / 67) }, (_, i) => oldIndex.subarray(i * 67, i * 67 + 67)).filter((e) => !dropMedia.has(e.subarray(3).toString('ascii'))));
   const filesIndex = Buffer.concat([keptIndex, ...blobs.map((b) => indexEntry(b.name))]);
   const kOut = newKey ?? k; // under a new recovery key the keys of the new backup differ
   const written = writeSnapshot(outParent, working, { mbk: kOut.mbk, metaKey: kOut.metaKey, backupId: kOut.backupId, filesIndex });
   log('write: snapshot written');
-  const validate = o.validate === undefined ? (await import('./validate.js')).validateMain : o.validate;
+  if (dbg) { // read the written file back: what is really in it (not what was held in memory)
+    try {
+      const back = readFrames(written.dir, kOut.mbk), alive = new Set(summarize(back).chats.map((c) => c.chatId));
+      log(`debug: written file read back: ${back.length} frames`);
+      for (const id of touched) if (alive.has(id)) {
+        log(`debug: written file: chat #${id} ${JSON.stringify(orderInfo(back, id))}`);
+        for (const [month, row] of monthCounts(back, id)) log(`debug: written file: chat #${id} month ${month}: ${JSON.stringify(row)}`);
+      }
+    } catch (e) { log(`debug: reading the written file back failed: ${e.message}`); }
+  }
+  lap('encrypting and writing the snapshot', tStep); tStep = clock();
+  const validate = o.validate === undefined ? await loadValidator() : o.validate;
   out.validation = validate ? await validate(written.main, kOut) : { ok: null, skipped: true, error: null, unknownFields: [] };
+  lap('checking the snapshot with Signal\'s validator', tStep); tStep = clock();
   log('verify: start');
   out.verification = verifySnapshot(written.dir, kOut, { only: o.verifyNewOnly ? new Set(blobs.map((b) => b.name)) : null });
+  lap('verifying the written files', tStep);
   log(`verify: checked ${out.verification.checkedAttachments}, not stored ${out.verification.notStored}, problems ${out.verification.problems.length}`);
   out.outSnapshot = written.dir;
   out.newMedia = blobs.length;
@@ -210,7 +273,7 @@ export async function runJobs(o) {
 export async function importChat(o) {
   const r = await runJobs({
     snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir, convertVoice: o.convertVoice, scratchDir: o.scratchDir,
-    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, content: o.content, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
+    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, content: o.content, update: o.update, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
   });
   if (r.results[0].error) throw new Error(r.results[0].error);
   return { source: o.source.id, stats: r.results[0].stats, validation: r.validation, verification: r.verification, warnings: r.warnings, outSnapshot: r.outSnapshot, linkedMedia: r.linkedMedia, newMedia: r.newMedia };

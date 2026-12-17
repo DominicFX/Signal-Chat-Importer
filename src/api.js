@@ -24,7 +24,7 @@ const HEAVY = new Set(['/api/plan', '/api/import', '/api/backup']);
  * @param {Function|null} [o.pickPath]  opens a file or folder dialog (desktop); null where there is none
  * @param {string|null} [o.prefsPath]   where interface language, time zone and privacy settings are remembered
  * @param {boolean} [o.convertVoice]    default for voice-message conversion (the browser version cannot convert)
- * @param {boolean} [o.light]           browser version: no libsignal validation (no native library there), and only the new attachments
+ * @param {boolean} [o.light]           browser version: no external validation, and only the new attachments
  *                                      are decrypted again (the old media files are copied unchanged and are never loaded into memory)
  * @param {Function|null} [o.onLock]    called after everything was wiped from memory (the browser version also wipes its file system)
  */
@@ -125,13 +125,15 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     return [abs];
   };
 
+  /** The debug page asks for more detail in the log; no other page sends this. */
+  const debugOf = (d) => (d && typeof d === 'object' ? { shapes: d.shapes !== false, samples: d.samples === true } : null);
   const toJobs = (jobs) => jobs.filter((j) => j.include !== false).map((j) => {
     const e = exports.get(String(j.id));
     if (!e) throw new UserError('exportRemoved');
     unlocked(e);
     const me = j.me || e.info.me || null;
     return {
-      label: e.info.title, exportDir: e.prep.dir, source: e.prep.source, me, timeZone: j.tz || undefined, stickers: j.stickers || undefined, content: cleanContent(j.content),
+      label: e.info.title, exportDir: e.prep.dir, source: e.prep.source, me, timeZone: j.tz || undefined, stickers: j.stickers || undefined, content: cleanContent(j.content), update: !!j.update,
       loaded: loadFor(e, me, j.tz), target: j.target.mode === 'existing' ? { mode: 'existing', chatId: BigInt(j.target.chatId), mapping: j.target.mapping } : j.target,
     };
   });
@@ -240,14 +242,14 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/lock'() { lock('manual'); return {}; },
     async '/api/ping'() { return {}; },
     async '/api/status'() { return { open: !!session, locked: lockedWhy, idleMinutes: privacy.idleMinutes }; },
-    async '/api/plan'({ jobs, merges, removals, rekey }) {
+    async '/api/plan'({ jobs, merges, removals, rekey, debug }) {
       if (!session) throw new UserError('openBackupFirst');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: null, log: note });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: null, log: note, debug: debugOf(debug) });
     },
-    async '/api/import'({ jobs, merges, removals, rekey, outPath }) {
+    async '/api/import'({ jobs, merges, removals, rekey, outPath, debug }) {
       if (!session) throw new UserError('openBackupFirst');
       if (!outPath) throw new UserError('needOutputFolder');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, stash, stashStream, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, debug: debugOf(debug), stash, stashStream, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
     },
   };
 

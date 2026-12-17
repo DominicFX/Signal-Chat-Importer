@@ -41,7 +41,7 @@ function makeInput(attrs) {
 const inputs = {};
 document.addEventListener('DOMContentLoaded', () => {
   inputs.folder = makeInput({ webkitdirectory: '', multiple: '' });
-  inputs.zips = makeInput({ accept: '.zip,application/zip', multiple: '' });
+  inputs.zips = makeInput({ multiple: '' }); // any files: ZIPs, chat .txt files, or a chat .txt together with its photos and videos
 });
 /** Opens a chooser and resolves with the chosen files ([] when cancelled). Call it synchronously from a click. */
 function choose(input) {
@@ -95,9 +95,21 @@ window.fetch = async (input, init = {}) => {
       if (kind === 'backup') { const files = await choose(inputs.folder); return reply(200, await mountFolder('backup', files.map((file) => ({ path: relOf(file), file })))); }
       if (kind === 'exportFolder') { const files = await choose(inputs.folder); return reply(200, await mountFolder('export', files.map((file) => ({ path: relOf(file), file })))); }
       if (kind === 'exports') {
-        const files = await choose(inputs.zips); const paths = [];
-        for (const f of files) { noteSize(f.size); paths.push((await call('upload', { name: f.name, file: f })).path); }
-        return reply(200, { path: paths });
+        const files = await choose(inputs.zips); const paths = [], ignored = [];
+        say('sci-log', { text: `pick: the browser handed over ${files.length} file(s): ` + files.map((f) => `${f.type || 'no type'} ${(f.size / 1048576).toFixed(1)} MB`).join(', ') });
+        const isZip = (f) => /\.zip$/i.test(f.name) || f.type === 'application/zip', isTxt = (f) => /\.txt$/i.test(f.name);
+        const loose = files.filter((f) => !isZip(f));
+        const txts = loose.filter(isTxt), media = loose.filter((f) => !isTxt(f));
+        // One chat text file picked together with other files: the files are the media of that chat (the same as a folder export).
+        const together = txts.length === 1 && media.length > 0;
+        if (together) paths.push((await mountFolder('export', loose.map((f) => ({ path: isTxt(f) ? '_chat.txt' : f.name, file: f })))).path);
+        for (const f of files) {
+          if (together && !isZip(f)) continue;
+          if (!isZip(f) && !isTxt(f)) { ignored.push(f.name); continue; }
+          noteSize(f.size); paths.push((await call('upload', { name: f.name, file: f })).path);
+        }
+        say('sci-log', { text: `pick: ${paths.length} export(s) stored, ${ignored.length} file(s) not used` });
+        return reply(200, { path: paths, ignored, count: files.length });
       }
       return reply(400, { error: 'Unknown choice.' });
     }
@@ -111,7 +123,7 @@ window.fetch = async (input, init = {}) => {
 };
 
 // ---------- saving the result ----------
-const stamp = () => new Date().toISOString().slice(0, 10);
+const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; }; // with the time: two saves on one day are not mixed up
 async function saveZip(progress, partMb = 0) {
   onProgress = progress;
   try {

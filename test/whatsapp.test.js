@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePoll, parseChat, zonedToEpochMs, classifyCall } from '../src/sources/whatsapp.js';
+import { parsePoll, parseChat, zonedToEpochMs, classifyCall, LOCALES } from '../src/sources/whatsapp.js';
 
 const LRM = '‎';
 const sample = [
@@ -56,6 +56,18 @@ test('a call silenced by a Focus mode is a missed call, not a text from the part
 test('timestamps are unique and ascending', () => {
   const r = parseChat(sample);
   for (let i = 1; i < r.messages.length; i++) assert.ok(r.messages[i].ts > r.messages[i - 1].ts);
+});
+
+test('a call with a duration (hours, minutes, seconds) is a connected call, not a missed one', () => {
+  for (const t of ['1 Std.', '5 Std.', '1 Std. 5 Min.', '12 Min.', '30 Sek.', '1:02:03']) {
+    const c = classifyCall(t, true);
+    assert.deepEqual([t, c.state, c.known], [t, 'ACCEPTED', true]);
+  }
+  assert.equal(classifyCall('2 hrs', true, LOCALES.en).state, 'ACCEPTED');
+  assert.equal(classifyCall('Keine Antwort', true).state, 'MISSED');
+  const r = parseChat(`[01.01.26, 10:00:00] Anna: \u200eSprachanruf. \u200e1 Std.\n[01.01.26, 10:05:00] Me: Hallo`);
+  assert.equal(r.warnings.filter((w) => /Unknown call status/.test(w)).length, 0);
+  assert.equal(r.messages.find((m) => m.kind === 'call').callState, 'ACCEPTED');
 });
 
 test('unknown call status is reported', () => {

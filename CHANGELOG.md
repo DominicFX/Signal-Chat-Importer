@@ -1,5 +1,125 @@
 # Changelog
 
+## 0.10.1
+
+- **A chat's messages are written in time order.** When a chat is built from two exports (or older messages are added to a chat that has newer ones), the older messages used to sit behind the newer ones in the backup file. A real report showed everything up to December inside the file, yet Signal showed the chat only up to the end of September, which is exactly where the second export's messages, written last, ended. Whether Signal really depends on the order is not confirmed; Signal's own backups list a chat oldest first, so the result now does too. Only chats that were written to are re-ordered; nothing else moves.
+- **Debug page:** the report now also reads the finished file back and tells, per chat, how many messages it holds, the first and last day, how often a message is older than the one before it, and the month counts of the file itself (not of the copy held in memory), plus the order before sorting.
+
+## 0.10.0
+
+- **License change: MIT** (Copyright (c) 2026 Dominic M. Müller). Versions up to 0.9.x were published under AGPL-3.0-only and stay under it for those who received them.
+- **libsignal is no longer part of the program.** It was the only reason for the AGPL. It stays a development dependency of the automated tests, which still validate every finished backup with it (`test/helpers/libsignal.js`, loaded through `SCI_VALIDATOR` by `test/setup.mjs`).
+- The desktop version and the command line no longer run Signal's validator themselves; like the browser version they decrypt every new attachment again and compare it. A validator can still be plugged in with the environment variable `SCI_VALIDATOR`. Without one the result says "not validated" instead of "invalid", and the command line fails only if a validator says no or an attachment does not match.
+- New: `THIRD-PARTY-NOTICES.md` (notices of the packages bundled in the browser version); footer of the page names the license and the author in all 11 languages.
+
+## 0.9.4
+
+Two exports of one chat no longer leave the same text twice; the debug page is shorter
+- **The same text 1-2 seconds off is the same message.** Two exports of one chat made on different phones can differ by a second or two for some
+  messages. A real report: 150 of 2949 texts were written twice (once from each export). Now a text with the same sender and the same wording within 2
+  seconds of a message that is already in the chat counts as that message. Each old message is used once, and exact matches come first, so two identical
+  texts sent a second apart stay two messages. Only texts are matched this way (not calls, media or other senders).
+- **Debug page:** the long list of chats to remove is folded away until you open it (and scrolls inside when open), and there is a *Jump to the debug
+  report* link, so you no longer scroll to the bottom.
+
+## 0.9.3
+
+Debug report: why two exports of one chat do not fit together, and where a chat has holes (debug page only)
+- For every new message that is written next to old messages of the same chat (the second export of a chat, or Signal's own messages) the report
+  counts **how it relates to what is at that time**: the same message written a little differently (invisible characters, punctuation, a caption
+  of a media message, the other sender, 1-2 seconds off) or nothing there at all. Counts only, never a text.
+- **Stretches of 3+ days without a single message**, for each export and for each written chat at the end. Shows at once whether an export has a
+  hole (and whether the other export fills it).
+
+## 0.9.2
+
+Photos and videos could show up twice: every new message now gets its own sent time
+- A WhatsApp export knows only whole seconds, and pictures sent together (an album) share one. Signal keeps **one message per sender and sent time**
+  in a chat, so two messages with the same sender and time can be mixed up when the backup is restored (a photo then appears twice, once as a
+  picture and once as a grey card). A report of a real chat showed 135 such groups of media. Now the first message of a second keeps the time, the
+  next ones of the same sender get +1 ms, +2 ms … (in the order of the export) and times that the chat already uses are skipped. The shown time stays the
+  same to the second, and importing the same export again still finds every message (matching is by sender and second).
+- Extra cards of a shared contact file use the same rule.
+- The debug report no longer says "most likely ended for lack of memory" about an earlier page whose run was logged to its end (import and save); it
+  says that the page was put away later.
+
+## 0.9.1
+
+Debug report: **month by month** what became of each export, and a check for pictures that are in a chat twice (debug page only)
+- Per export and per month: how many messages were added, were already in the chat, were skipped (system lines, media the export left out) or
+  updated. Shows at once whether a stretch of time (say two months) came in, was taken for "already there", or was skipped.
+- At the end of the run, per written chat: messages and media **per month**, and *media checks*: media messages, attachments without a file in the
+  backup (Signal shows those as a grey card), **files that are in the chat twice** (same content) and media messages of the same sender in the same second.
+- Only counts and months: never a name, number or text. A test checks this.
+
+## 0.9.0
+
+More detail in the debug report - on the debug page only (`/importer/debug/`); the normal page does not ask for it
+- Per export: the messages by kind as the source read them, how many matched an old message exactly, how many were paired by the second, how
+  many are new or replaced, and what the chat held **before and after** (counts by kind), plus the state of every written chat at the end of the run.
+- The **time of each step** (reading the backup, building, copying media, encrypting, validating, verifying).
+- The **shape of lines that do not become a message** (system lines, left-out media, calls with a status text): known WhatsApp words stay, other words
+  become `a`, digits `9`, names/numbers/links are masked. Optional (off by default): a few sample lines with the names replaced.
+- *Save as file* next to *Copy report*.
+- Tests check that this detail contains no name, number, link or message text, and that it is absent without the debug option.
+
+## 0.8.4
+
+- **Fix:** a call with a duration in hours ("1 Std.", "2 Std.") was reported as "Unknown call status" and imported as a **missed** call. It is a connected
+  call now, like "5 Min." and "30 Sek." (English: "hr", "hour"). Found in the warnings of a real import.
+- The saved ZIP is named with the **time** too (`SignalBackups-2026-12-17-0902.zip`): two saves on one day got the same name, and the debug report
+  of a real run showed that two different results (a text-only one and the combined one) were easy to mix up.
+
+## 0.8.3
+
+Finding out why only one of two chosen files arrives (reported on iPhone Safari; in Chromium both arrive and the tests pass)
+- After choosing files the page now says **how many files the browser handed over** ("Files chosen: 2. Reading…").
+- The debug report logs the pick (number, type and size of each file, no names) and how many exports were added or failed (with the error codes).
+- Cause not found yet; **hypothesis, unverified**: Safari on iOS returns only one file for some selections. Files can be added one after the other: every
+  addition joins the list, and exports of the same chat share one target.
+
+## 0.8.2
+
+Two exports of one person (for example a ZIP and a .txt that only partly overlap), also when the person is not in Signal yet
+- Tested now (both orders, ZIP first and .txt first): one new chat, every message once, a photo only once, the preview says the same as the result.
+- Fix: exports of the same chat now **share one target**. Typing the number (or the name, or choosing an existing chat) on one card fills it in on the
+  other cards at once; before, the second card stayed empty and blocked the import until the number was typed a second time.
+- New button **"Not the same chat"** on such a card, if two exports only have the same name.
+
+## 0.8.1
+
+Choosing files
+- **Several files at once** can be chosen (browser: "Add ZIP or text files…"; desktop: the same dialog with multiple selection).
+- A **chat text file on its own** (for example "WhatsApp Chat with X.txt", an export without media) is an export now; the file name does not matter,
+  the chat partner's name still comes from it. No ZIP is needed.
+- A chat text file chosen **together with its photos and videos** (browser) is one export with those files as its media, like a folder.
+  Several text files chosen together become one chat each; other loose files that belong to no text file are listed as not used.
+- A file is taken for a ZIP if it starts with "PK", otherwise for a chat text; a text that is no chat is refused with an error.
+- Not tested on a real phone: the file chooser of iOS Safari (it ran in Chromium).
+
+## 0.8.0
+
+Updating chats that are already in the backup
+- New box per chat: **Update messages already in this chat** (on by default; `--update` on the command line). An already imported message
+  is now rebuilt from the export and **replaced** if it comes out differently (a call that was read as a text line, a changed call outcome, text
+  styles, another file) - before, it was only skipped and stayed wrong forever. The preview counts the updated messages.
+- Which message is which: **sender and second**. Different senders in the same second are never paired, except a call (it may be an old text
+  line of the other side). A call keeps its call id.
+- What stays: the delivery/read state of the old message, its exact time (same second), timers, and the extra parts of a text message (quote,
+  link preview, reactions). A message with an edit history in Signal is left alone and counted.
+- Files already in the backup are reused without reading or encrypting them again (same name, and the same size when the name is unchanged).
+  The old file of a replaced attachment stays in the files folder.
+- Not verified: how the real Signal app shows a replaced message (the result passes libsignal's validator and is read back by the tests).
+  Which Signal field holds the edit history is from memory of the format and unverified; any message with that field is left alone.
+- Without the box (or without `--update`) nothing changes: duplicates are skipped as before.
+
+## 0.7.3
+
+- **One ZIP, always.** The result is saved as a single ZIP by default on every device (0.7.1 offered 500 MB parts on iPhones). Splitting into
+  parts is still possible, but only behind the folded line "Download as" and never by default. The ZIP is also shown as a link: the
+  download starts by itself, but a phone may refuse a download that does not start from a tap, so the link is there to tap.
+- Not verified: how Safari on an iPhone copes with saving one very large ZIP (over 1 GB). It was not tested; the stages of saving are in the debug report.
+
 ## 0.7.2
 
 Big single files in the browser

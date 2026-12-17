@@ -13,7 +13,7 @@ const pickPath = async (kind) => {
     backup: { properties: ['openDirectory'] },
     out: { properties: ['openDirectory', 'createDirectory'] },
     exportFolder: { properties: ['openDirectory'] },
-    exports: { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Chat export (ZIP)', extensions: ['zip'] }, { name: 'All files', extensions: ['*'] }] },
+    exports: { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Chat export (ZIP or text file)', extensions: ['zip', 'txt'] }, { name: 'All files', extensions: ['*'] }] },
   }[kind];
   if (!opts) throw new Error(`Unknown picker: ${kind}`);
   const r = await dialog.showOpenDialog(win, opts);

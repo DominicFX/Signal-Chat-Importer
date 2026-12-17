@@ -1,4 +1,4 @@
-// A tiny static web server for the built site that applies the rules of its `_headers` file, like Cloudflare does.
+// A tiny static web server for the built site that applies the rules of its `_headers` file, like a static host does.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';

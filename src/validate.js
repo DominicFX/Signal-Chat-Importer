@@ -1,18 +1,15 @@
-// Validation with libsignal's own validator (the same code the Signal app uses). Needs the native libsignal library,
-// so it is only available where that runs (Node: the desktop app and the command line), not in the browser version.
-import { BackupKey } from '@signalapp/libsignal-client/dist/AccountKeys.js';
-import { MessageBackupKey, validate, Purpose } from '@signalapp/libsignal-client/dist/MessageBackup.js';
-import { InputStream } from '@signalapp/libsignal-client/dist/io.js';
+// Optional validation of the finished backup. The program itself contains no validator: libsignal is not part of it.
+// Anyone who has libsignal can plug a validator in: set SCI_VALIDATOR to a module that exports `validateMain(mainBuf, keys)`
+// and returns `{ ok, error, unknownFields }` (test/helpers/libsignal.js is an example). Without it validation is skipped,
+// and the written files are still decrypted again and compared (src/verify.js).
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
 
-class BufferStream extends InputStream {
-  constructor(buf) { super(); this.buf = buf; this.pos = 0; }
-  async read(n) { const s = this.buf.subarray(this.pos, this.pos + n); this.pos += s.length; return new Uint8Array(s); }
-  async skip(n) { if (this.pos + n > this.buf.length) throw new Error('skip past end of file'); this.pos += n; }
-}
-
-/** @param {Buffer} mainBuf the encrypted `main` file  @param {{backupKey: Buffer, backupId: Buffer}} k keys from deriveKeys() */
-export async function validateMain(mainBuf, k) {
-  const key = new MessageBackupKey({ backupKey: new BackupKey(new Uint8Array(k.backupKey)), backupId: new Uint8Array(k.backupId) });
-  const out = await validate(key, Purpose.RemoteBackup, () => new BufferStream(mainBuf), BigInt(mainBuf.length));
-  return { ok: out.ok, error: out.errorMessage, unknownFields: out.unknownFieldMessages };
+/** @returns {Promise<Function|null>} the validator function, or null if none is configured */
+export async function loadValidator() {
+  const p = globalThis.process?.env?.SCI_VALIDATOR;
+  if (!p) return null;
+  const mod = await import(pathToFileURL(path.resolve(p)).href);
+  if (typeof mod.validateMain !== 'function') throw new Error('SCI_VALIDATOR must export validateMain(mainBuf, keys)');
+  return mod.validateMain;
 }

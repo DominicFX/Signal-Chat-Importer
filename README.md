@@ -5,8 +5,8 @@ Move chats from other messengers into a **local Signal backup**. Signal Chat Imp
 backup folder that you can restore in Signal (8.30 or newer). Everything runs on your computer - nothing is uploaded -
 and your original backup is never modified.
 
-> **Status: early and experimental.** The result passes Signal's own validation routine (libsignal) and an
-> independent cross-check of every attachment. A test backup with several imported chats (6,500+ messages, text in
+> **Status: early and experimental.** The result passed Signal's own validation routine (libsignal, used in the automated
+> tests only) and an independent cross-check of every attachment. A test backup with several imported chats (6,500+ messages, text in
 > Latin, Cyrillic, Chinese and Arabic script, media, stickers, voice messages, calls, polls, a group, edited and deleted
 > messages) was **restored in the Signal app on a test device and exported again by Signal: 6,531 of 6,536 messages came
 > back field for field identical**, none were missing (the five differences are described below and were fixed or
@@ -34,6 +34,13 @@ memory) the report after the reload says that the previous load ended without le
 are replaced; the report holds **no message text, no recovery key and no file content**. *Copy report* copies it for a bug report; nothing
 is sent anywhere. The report is kept as at most 200 lines in the tab's `sessionStorage` until the tab is closed; *Clear log* removes it.
 
+**More detail on the debug page only** (the normal page never asks for it): per export the messages by kind as read, how many were matched exactly,
+paired by second or are new, what a chat held **before and after** (counts by kind) and at the end of the run, the time of each step, and
+the **shape of lines that do not become a message** (system lines, left-out media, calls with a status text). A shape keeps WhatsApp's own
+words from a fixed list and replaces everything else: a word by `a`, digits by `9`, sender names, numbers and links by `<S>`, `<N>` and
+`<URL>`. Two boxes control this: *shapes* (on) and *sample lines* (off: a few real lines of that kind with the names replaced; read them before you
+send the report). *Save as file* saves the report as a text file. The tests check that the detail holds no name, number or message text. Also **month by month** what became of each export (added, already there, skipped) and, for each written chat, the messages per month and a check for files that are in the chat twice or that the backup does not hold (counts only).
+
 **The debug page also has tools** (they are not on the normal page): take **chats out** of the new backup (the chat, its messages and the
 media files only those messages used are left out of the result) and protect the result with a **new recovery key**. A fresh random key is
 suggested (64 characters a-z/0-9, from the browser's secure random numbers) with a *Copy* button and *Another suggestion*; it opens only
@@ -48,7 +55,7 @@ Content-Security-Policy: without them the page's no-network guarantee is not enf
 
 What is different from the desktop version:
 
-- Signal's own validator (libsignal) is native code and does not run in a browser. Instead every **new** attachment is decrypted
+- Signal's own validator (libsignal) is not part of this program (it is AGPL-licensed native code and does not run in a browser). Instead every **new** attachment is decrypted
   again and compared, and the output of the browser version was checked against the desktop version and against libsignal in
   the automated tests (`test/web.test.js`, and by hand with a larger test backup).
 - Voice messages are **not converted** (no ffmpeg in the browser): they stay Ogg/Opus, which iOS probably cannot play. Use the
@@ -67,9 +74,9 @@ What is different from the desktop version:
   **iPhone/Safari could not be tested here**; a tab that runs out of memory reloads by itself and everything
   entered is gone. The page warns when an export is larger than 250 MB. Where the browser has no OPFS (or it fails, for example the disk
   is full) the media stay in memory as before. A single file in the result must be smaller than 4 GiB (ZIP limit).
-- **Save in parts.** Next to the ZIP button you can choose to get the result as several ZIPs of about 500 MB, 1 GB or 2 GB (default
-  1 GB; "one ZIP" is possible). Unzip all parts into the same folder; the Signal backup folder is in part 1. This keeps a single download
-  small, which matters most on phones.
+- **One ZIP.** The result is one ZIP by default (a link to tap is shown as well as the automatic download). Behind the folded line
+  "Download as" you can still choose parts of about 500 MB, 1 GB or 2 GB; then unzip all parts into the same folder (the Signal backup
+  folder is in part 1). How Safari on an iPhone copes with saving one very large ZIP has **not been tested**.
 - No encrypted working folder setting (the temporary file in the browser's storage holds only media that are already encrypted with
   the backup's own file keys; it is deleted when the run ends, and a leftover from a closed tab is deleted at the next visit).
 - **Trust:** you have to trust whoever serves the page, because a site could serve changed code. Mitigations: the source is open,
@@ -143,6 +150,21 @@ restoring the result in the Signal app (the validation and attachment checks pas
 Before anything is written, each card shows a **preview**: how many messages are new and how many are
 **duplicates** that already exist in the Signal chat (same sender, same second, same text/kind) and will be skipped.
 Importing the same export twice, or overlapping exports, therefore does not create doubled messages.
+
+Exports can be ZIP files, folders, or a **single chat `.txt` file** (a WhatsApp export without media); several files can be chosen at once. A `.txt` chosen together with its photos and videos counts as one export with those files as media.
+
+**Updating chats you imported earlier.** Each chat card has a box *Update messages already in this chat* (on by default for
+existing chats; command line: `--update`). A message that is already in the chat is then not only skipped: the program builds
+it again from the export, and if it comes out differently than what is in the backup (for example a call that an older version
+had read as a line of text, a different call outcome, text styles that were typed characters before, another file under the same
+name) it **replaces** the old message; the preview shows how many ("Updated"). Which old message belongs to which line of the
+export is decided by **sender and second** (so a message that was read differently is still found); different senders in the
+same second are never paired, except a call, which may be an old text line of the other side. What stays from the old message:
+its delivery/read state, its exact time (if it is the same second), the call id, timers, and extra parts of a text message
+(quote, link preview, reactions). A message that has an **edit history** in Signal is left alone (preview: "Left alone").
+Attachments: a file whose name (and size, when the name is unchanged) matches the one in the backup is **not read or
+encrypted again**; the old file is kept. The old file of an attachment that was replaced stays in the backup's file folder.
+Not verified in the real Signal app: how it shows a replaced message (checked with libsignal's validator and by reading the result back).
 
 **What to import, and importing step by step.** Step 3 has a *What to import* box: text (messages, polls, deleted-message notes), calls,
 photos, videos, voice messages and audio, stickers, files and contact cards. A kind that is unticked is left out completely (no
@@ -289,7 +311,7 @@ only one contact card per message (see the table).
 ## How it works
 
 - `src/sources/` - one parser per messenger, all producing the same normalized message list
-- `src/backup.js` - key derivation, decryption/encryption of `main`, validation with libsignal
+- `src/backup.js` - key derivation, decryption/encryption of `main`; `src/validate.js` - optional external validator (`SCI_VALIDATOR`)
 - `src/zipfs.js` - reads ZIP exports in place with limits; `src/scratch.js` - encrypted temporary storage
 - `src/tgx.js` - Telegram's password-protected export container; `src/html.js` - small tolerant HTML reader; `src/sources/telegram.js` - the Telegram source
 - `src/importer.js`, `src/media.js` - builds Signal messages, encrypted attachments, new chats and the duplicate check
@@ -307,5 +329,12 @@ Run the tests with `npm test` (the test data are invented; the Telegram tests bu
 
 ## License
 
-[AGPL-3.0-only](LICENSE). Signal Chat Importer builds on [libsignal](https://github.com/signalapp/libsignal), which is
-licensed under the AGPL-3.0 as well.
+[MIT](LICENSE), Copyright (c) 2026 Dominic M. Müller. You may use, change and pass on the program, also commercially, as long as the
+copyright notice and the license text stay in every copy or substantial part of it.
+
+Versions up to and including 0.9.x were published under AGPL-3.0-only and stay under that license for those who received them.
+From 0.10.0 on, the program is MIT and **does not contain or load libsignal**
+([libsignal](https://github.com/signalapp/libsignal) is AGPL-3.0). It is only a development dependency of the automated tests,
+which validate the finished backups with it. If you have libsignal yourself, you can plug a validator in with the environment
+variable `SCI_VALIDATOR` (a module exporting `validateMain(mainBuf, keys)`; see `src/validate.js` and `test/helpers/libsignal.js`).
+Without it the finished files are still decrypted again and compared. Notices of bundled packages: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

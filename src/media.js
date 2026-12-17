@@ -205,6 +205,12 @@ function readCards(fsx, name) {
   return cards.length ? cards : null;
 }
 
+/** Name and size of an attachment's file in the export (nothing is read): lets an update tell whether the file in the backup is the same. */
+function fileInfoOf(fsx, m) {
+  const file = fsx.resolve?.(m.file);
+  return file ? { name: m.file, size: fsx.sizeOf?.(file) ?? 0 } : null;
+}
+
 export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null, stash = null, stashStream = null, streamFrom = STREAM_FROM, log = null } = {}) {
   const fsx = openExport(exportDir);
   // Progress for the debug report: counts and sizes only (never a name). If the browser ends the page for lack of memory, the last line
@@ -288,6 +294,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
   // Lets the importer know in advance (for the duplicate check) whether a file will become a contact card.
   body.kindOf = (m) => readCards(fsx, m.file) ? 'contact' : null;
   body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;
+  body.fileInfo = (m) => fileInfoOf(fsx, m);
   return { body, blobs, warnings };
 }
 
@@ -303,5 +310,6 @@ export function createDryRunFactory(exportDir) {
   };
   body.kindOf = (m) => (readCards(fsx, m.file) ? 'contact' : null);
   body.cardCount = (m) => readCards(fsx, m.file)?.length ?? 0;
+  body.fileInfo = (m) => fileInfoOf(fsx, m);
   return { body, blobs: [], warnings: [] };
 }

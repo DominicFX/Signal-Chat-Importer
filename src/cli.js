@@ -15,10 +15,11 @@ const usage = `Usage:
   node src/cli.js list   --backup=<folder>
   node src/cli.js import --backup=<folder> --export=<export.zip|folder> --chat=<chat id> --out=<output folder>
                          [--source=auto|${SOURCES.map((s) => s.id).join('|')}] [--me="Name"] [--tz=Europe/Berlin] [--stickers=sticker|image]
-                         [--no-voice] [--work-dir=<folder>] [--skip=<kinds>]
+                         [--no-voice] [--work-dir=<folder>] [--skip=<kinds>] [--update]
 The recovery key is asked for (not echoed). Instead: SIGNAL_KEY=... in the environment, or --key-file=<file>.
 A password-protected Telegram export asks for its password the same way (EXPORT_PASSWORD=... or --export-password-file=<file>).
 --skip          leave out kinds of content, e.g. --skip=video,audio (text, calls, image, video, audio, sticker, file); import them in a later run
+--update        also correct messages that are already in the chat (older imports read differently now); keeps reactions and read state
 --no-voice      keep voice messages as Ogg/Opus: then no plain working file is written at all
 --work-dir      folder for the short-lived working file of the voice conversion (default: RAM disk if there is one, else the system temp folder)`;
 
@@ -88,13 +89,13 @@ async function main() {
       }
     }
     const r = await importChat({
-      content,
+      content, update: !!opt.update,
       snapshotDir: snap, key, exportDir: prep.dir, source: prep.source, outDir: path.resolve(opt.out), chatId: BigInt(opt.chat),
       me: opt.me === true ? undefined : opt.me, timeZone: opt.tz === true ? undefined : opt.tz, stickers: opt.stickers === true ? undefined : opt.stickers,
       password, convertVoice: !opt['no-voice'], scratchDir: opt['work-dir'] === undefined || opt['work-dir'] === true ? null : path.resolve(String(opt['work-dir'])),
     });
     console.log(JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? v.toString() : v), 2));
-    if (!r.validation.ok || r.verification.problems.length) process.exit(2);
+    if (r.validation.ok === false || r.verification.problems.length) process.exit(2);
   } finally { prep.cleanup(); }
 }
 main().catch((e) => { console.error('Error:', e.message); process.exit(1); });

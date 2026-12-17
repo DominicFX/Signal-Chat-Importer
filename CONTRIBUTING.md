@@ -1,5 +1,7 @@
 # Adding a chat source
 
+By contributing you agree that your contribution is licensed under the MIT license of this project (see `LICENSE`).
+
 A source turns an export of another messenger into a list of normalized messages. The rest of Signal Chat Importer
 (Signal backup handling, attachments, UI, CLI) does not care where the messages came from.
 

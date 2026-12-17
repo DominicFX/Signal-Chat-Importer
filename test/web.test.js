@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { AccountEntropyPool } from '@signalapp/libsignal-client/dist/AccountKeys.js';
 import { MessageBackupKey } from '@signalapp/libsignal-client/dist/MessageBackup.js';
 import { writeSnapshot, deriveKeys, readFrames, summarize } from '../src/backup.js';
-import { validateMain } from '../src/validate.js';
+import { validateMain } from './helpers/libsignal.js';
 import { verifySnapshot } from '../src/verify.js';
 import { findSnapshots, extractZip } from '../src/zip.js';
 import { ZipFS } from '../src/zipfs.js';
@@ -505,6 +505,8 @@ test('debug page: remove chats and a new recovery key; the tools are only on /im
     await open(`${srv.url}/importer/debug/`);
     assert.equal(await page.locator('#cD').isVisible(), true);
     // remove the chat of "Ben Schulz" and the chat with only a number
+    assert.equal(await page.locator('#rmBox').evaluate((d) => d.open), false, 'the list of chats is folded away until it is wanted');
+    await page.locator('#rmBox summary').click();
     await page.locator('#rmQ').fill('Ben');
     await page.locator('#rmList label', { hasText: 'Ben Schulz' }).locator('input').check();
     await page.locator('#rmQ').fill('');
@@ -522,7 +524,10 @@ test('debug page: remove chats and a new recovery key; the tools are only on /im
     assert.match(await page.locator('#gMsg').innerText(), /NEW recovery key/);
     assert.ok((await page.locator('#gMsg code').innerText()).replace(/\s/g, '') === k2.replace(/ /g, ''), 'the result shows the key that was used');
 
+    assert.equal(await page.inputValue('#partSel'), '0', 'one ZIP is the default');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#gMsg button.primary').click()]);
+    await page.waitForSelector('a.zipLink', { timeout: 30_000 }); assert.equal(await page.locator('.partLink').count(), 0, 'one ZIP: a link to tap, no parts');
+    assert.match(await page.locator('a.zipLink').innerText(), /^SignalBackups-\d{4}-\d\d-\d\d-\d{4}\.zip \(\d+ MB\)$/);
     const zp = path.join(tmp, 'out.zip'); await dl.saveAs(zp);
     const out = path.join(tmp, 'unpacked'); await extractZip(ZipFS.open(zp), out);
     const snap = findSnapshots(out).at(-1), key = k2.replace(/ /g, '');
@@ -552,6 +557,15 @@ test('debug page: after a page that was ended by the system, the report says whe
     const report = await page.inputValue('#dbgText');
     assert.match(report, /--- Where the earlier page ended ---\nLast step logged: media: about to read file no\. 126, 90 MB \(125 done, 410 MB so far\)\nLast media progress: media: 125 files done, 410 MB read, largest 40 MB \[browser disk 512 MB\]/);
     assert.match(report, /most likely ended by the system/);
+    assert.ok(!/The run itself had finished/.test(report));
+    // an earlier load whose run was logged to its end (import and save) and was put away later: no talk of lack of memory
+    const page2 = await (await browser.newContext({ locale: 'en-US' })).newPage();
+    await page2.addInitScript(() => sessionStorage.setItem('sci-debug-log', JSON.stringify([
+      '[   0.0s] page loaded (debug page)', '[  10.0s] api /api/import ...', '[  60.0s] media: 125 files done, 410 MB read, largest 40 MB', '[  70.0s] api /api/import ok in 60000 ms', '[  80.0s] save: done', '[ 300.0s] page is visible'])));
+    await page2.goto(`${srv.url}/importer/debug/`); await page2.waitForSelector('#langFlag svg');
+    const report2 = await page2.inputValue('#dbgText');
+    assert.match(report2, /The run itself had finished/);
+    assert.ok(!/lack of memory\)\. Memory itself/.test(report2));
   } finally { await browser.close(); srv.close(); }
 });
 
@@ -601,5 +615,177 @@ test('browser version: big files (stored and compressed in the ZIP) are encrypte
     for (const v of [v1, v2]) assert.equal(raw.includes(crypto.createHash('sha256').update(v).digest()), true, 'the hash of the original video is in the backup');
     assert.equal(summarize(frames).chats.find((c) => c.recipient?.name === 'Zoe').messageCount, 4);
     assert.deepEqual(problems, [], 'no page errors');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('browser version: update messages that are already in a chat (a call that was imported as text), the box can be switched off', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+  const tmp = mkTmp('sci-web-upd-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp); // chat 2 holds "Hallo" (minute 1, them), "Hi" (minute 2, you) and "gleich" (minute 5, them): 02:41, 02:42, 02:45 UTC
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const exp = path.join(tmp, 'WhatsApp Chat - Anna'); fs.mkdirSync(exp);
+  fs.writeFileSync(path.join(exp, '_chat.txt'), [
+    '[02.02.26, 02:41:00] Anna: ‎Sprachanruf. ‎Keine Antwort', // what the older version had read as the text "Hallo"
+    '[02.02.26, 02:42:00] ⠀: Hi',
+    '[02.02.26, 02:50:00] Anna: neu',
+  ].join('\n') + '\n');
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US', timezoneId: 'UTC' })).newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.waitForSelector('#bPicked span');
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    const [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddDir')]); await fc2.setFiles(exp);
+    await page.waitForSelector('.chat .target select', { timeout: 60_000 });
+    await page.locator('.chat .target input[type=radio]').first().check();
+    await page.locator('.chat .target select').selectOption('2');
+    const box = page.locator('.chat label.check input[type=checkbox]');
+    assert.equal(await box.isChecked(), true, 'updating is on by default');
+    await page.waitForFunction(() => /Updated/.test(document.querySelector('.chat .preview')?.textContent ?? ''), null, { timeout: 60_000 });
+    assert.match(await page.locator('.chat .preview').innerText(), /New messages: 1/);
+    await box.uncheck();
+    await page.waitForFunction(() => /New messages: 2/.test(document.querySelector('.chat .preview')?.textContent ?? ''), null, { timeout: 60_000 });
+    assert.doesNotMatch(await page.locator('.chat .preview').innerText(), /Updated/);
+    await box.check();
+    await page.waitForFunction(() => /Updated/.test(document.querySelector('.chat .preview')?.textContent ?? ''), null, { timeout: 60_000 });
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg', { timeout: 120_000 });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#gMsg button.primary').click()]);
+    const zipPath = path.join(tmp, 'result.zip'); await dl.saveAs(zipPath);
+    assert.deepEqual(problems, [], 'no page errors');
+
+    const out = path.join(tmp, 'unpacked'); await extractZip(ZipFS.open(zipPath), out);
+    const snap = findSnapshots(out).at(-1);
+    const k = deriveKeys(snap, aep);
+    assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), k)).ok, true, "Signal's validator accepts the updated backup");
+    const sum = summarize(readFrames(snap, k.mbk));
+    assert.equal(sum.chats.find((c) => c.chatId === 2n).messageCount, 4, 'Hallo became the call, "neu" was added: 4, not 5');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('browser version: several files at once, a chat .txt on its own, or a chat .txt together with its photos', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+  const tmp = mkTmp('sci-web-txt-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp);
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const files = path.join(tmp, 'files'); fs.mkdirSync(files);
+  const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP////////////////////////////////////////////////////////////////////////////', 'base64');
+  const a = path.join(files, 'WhatsApp Chat mit Anna.txt'), b = path.join(files, 'WhatsApp Chat mit Ben.txt');
+  fs.writeFileSync(a, '[01.02.26, 10:00:00] Anna: Hallo\n[01.02.26, 10:01:00] ⠀: Hi\n');
+  fs.writeFileSync(b, '[01.02.26, 11:00:00] Ben: Moin\n[01.02.26, 11:01:00] ⠀: Hallo Ben\n[01.02.26, 11:02:00] Ben: ‎<Anhang: 0001-PHOTO-2026.jpg>\n');
+  const photo = path.join(files, '0001-PHOTO-2026.jpg'); fs.writeFileSync(photo, JPEG);
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ locale: 'en-US', timezoneId: 'UTC' })).newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.waitForSelector('#bPicked span');
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+
+    // two chat text files in one go: two chats
+    const [fc1] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc1.setFiles([a, b]);
+    await page.waitForFunction(() => document.querySelectorAll('.chat').length === 2, null, { timeout: 60_000 });
+    assert.match(await page.locator('.chat .title').first().innerText(), /Anna/);
+    // one chat text together with its photo: one chat that has the photo
+    const [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc2.setFiles([b, photo]);
+    await page.waitForFunction(() => document.querySelectorAll('.chat').length === 3, null, { timeout: 60_000 });
+    const meta = await page.locator('.chat .meta').allInnerTexts();
+    assert.equal(meta.length, 3); assert.match(meta[2], /Files: 1/, 'the chat that came with its photo has the file: ' + meta.join(' | '));
+    assert.deepEqual(problems, [], 'no page errors');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('browser version: a ZIP and a .txt of the same new person share one target (type the number once), overlapping messages come once', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+  const tmp = mkTmp('sci-web-same-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp);
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const at = (h) => `[01.02.26, ${h}]`;
+  const NOTICE = `${at('09:00:00')} Clara Test: ‎Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt.`;
+  const zip = path.join(tmp, 'WhatsApp Chat - Clara Test.zip');
+  fs.writeFileSync(zip, zipSync({ '_chat.txt': Buffer.from([NOTICE, `${at('10:00:00')} Clara Test: Hallo`, `${at('10:01:00')} Ich: Hi`, `${at('10:03:00')} Ich: ok`].join('\n') + '\n') }));
+  const txt = path.join(tmp, 'WhatsApp Chat mit Clara Test.txt');
+  fs.writeFileSync(txt, [NOTICE, `${at('09:59:00')} Clara Test: früher`, `${at('10:01:00')} Ich: Hi`, `${at('10:04:00')} Clara Test: neu`].join('\n') + '\n');
+
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US', timezoneId: 'UTC' })).newPage();
+    const problems = [];
+    page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+    await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.waitForSelector('#bPicked span');
+    await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles([zip, txt]);
+    await page.waitForFunction(() => document.querySelectorAll('.chat').length === 2, null, { timeout: 60_000 });
+    assert.equal(await page.locator('.chat .msg.ok').count(), 1, 'the second export says it is the same chat');
+    await page.locator('.chat').first().locator('input[dir=ltr]').fill('+4915550777001');
+    assert.equal(await page.locator('.chat').nth(1).locator('input[dir=ltr]').inputValue(), '+4915550777001', 'the number appears on the other card at once');
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg', { timeout: 120_000 });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#gMsg button.primary').click()]);
+    const zipPath = path.join(tmp, 'result.zip'); await dl.saveAs(zipPath);
+    assert.deepEqual(problems, [], 'no page errors');
+    const out = path.join(tmp, 'unpacked'); await extractZip(ZipFS.open(zipPath), out);
+    const snap = findSnapshots(out).at(-1), k = deriveKeys(snap, aep);
+    assert.equal((await validateMain(fs.readFileSync(path.join(snap, 'main')), k)).ok, true);
+    const chats = summarize(readFrames(snap, k.mbk)).chats.filter((c) => c.recipient?.e164 === '+4915550777001');
+    assert.equal(chats.length, 1, 'one chat for the person');
+    assert.equal(chats[0].messageCount, 5, 'früher, Hallo, Hi, ok, neu: each once');
+  } finally { await browser.close(); srv.close(); }
+});
+
+test('debug page: the report carries counts, line shapes and step times (no names or texts); the normal page logs none of it', { skip: !playwright && 'Playwright is not installed', timeout: 240_000 }, async () => {
+  const tmp = mkTmp('sci-web-dbgd-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const { aep } = makeBackup(tmp);
+  const input = path.join(tmp, 'in', 'SignalBackups');
+  const exp = path.join(tmp, 'WhatsApp Chat mit Zacharias Quelle.txt');
+  fs.writeFileSync(exp, ['[01.02.26, 09:00:00] Zacharias Quelle: ‎Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt.', '[01.02.26, 10:00:00] Zacharias Quelle: Geheimer Satz', '[01.02.26, 10:01:00] Ich: Antwort', '[01.02.26, 10:02:00] Zacharias Quelle: ‎Sprachanruf. ‎2 Std.'].join('\n') + '\n');
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  const flow = async (url) => {
+    const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US', timezoneId: 'UTC' })).newPage();
+    await page.goto(url); await page.waitForSelector('#langFlag svg');
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
+    await page.waitForSelector('#bPicked span'); await page.fill('#bkey', aep); await page.click('#bOpen'); await page.waitForSelector('#c1.done', { timeout: 60_000 });
+    [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#eAddZip')]); await fc.setFiles([exp]);
+    await page.waitForSelector('.chat input[dir=ltr]', { timeout: 60_000 });
+    await page.fill('.chat input[dir=ltr]', '+4915550123456');
+    await page.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60_000 });
+    await page.click('#go'); await page.waitForSelector('#gMsg .msg', { timeout: 120_000 });
+    return page;
+  };
+  try {
+    const dbg = await flow(`${srv.url}/importer/debug/`);
+    assert.equal(await dbg.locator('#dbgShapes').isChecked(), true, 'shapes are on by default');
+    assert.equal(await dbg.locator('#dbgSamples').isChecked(), false, 'sample lines are off by default');
+    const report = await dbg.locator('#dbgText').inputValue();
+    assert.match(report, /debug: job 1: messages by kind as read/);
+    assert.match(report, /line shape x1: call: Sprachanruf\. 9 Std\./);
+    assert.match(report, /debug: job 1: chat #\d+ .* before \{\} after \{.*\}; matched exactly 0/);
+    assert.match(report, /debug: end result: chat #\d+/);
+    assert.match(report, /debug: encrypting and writing the snapshot took \d+ ms/);
+    assert.ok(!/Zacharias|Quelle|Geheimer|Antwort|4915550123456/.test(report), 'no name, text or number in the report');
+    assert.ok(await dbg.locator('#dbgSave').count(), 'the report can be saved as a file');
+
+    const normal = await flow(`${srv.url}/importer/`);
+    const lines = await normal.evaluate(() => DBG.lines.join('\n'));
+    assert.match(lines, /job 1\/1: \d+ frames built/, 'the normal log is still there');
+    assert.ok(!/debug: /.test(lines), 'but none of the detail');
   } finally { await browser.close(); srv.close(); }
 });

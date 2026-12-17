@@ -258,11 +258,46 @@ export class DirFS {
   close() {}
 }
 
+/**
+ * A single chat text file as an export ("WhatsApp Chat with X.txt", or _chat.txt without the ZIP around it): an export without
+ * media. It shows up as the one file `_chat.txt`, which is what the WhatsApp source looks for, whatever the file is called.
+ */
+export class TextFS {
+  constructor(src, name = '_chat.txt') { this.src = src; this.name = name; }
+  static open(file) { const fd = fs.openSync(file, 'r'); try { return new TextFS(new FdSource(fd, fs.fstatSync(fd).size)); } catch (e) { fs.closeSync(fd); throw e; } }
+  static fromSource(src) { return new TextFS(src); }
+  get label() { return '(text file)'; }
+  names() { return [this.name]; }
+  resolve(name) { return String(name).normalize('NFC') === this.name ? this.name : null; }
+  sizeOf(name) { return this.resolve(name) === null ? 0 : this.src.size; }
+  has(name) { return this.resolve(name) !== null; }
+  read(name) {
+    if (this.resolve(name) === null) throw new Error(`File not found in the export: ${name}`);
+    return Buffer.from(this.src.read(0, this.src.size));
+  }
+  readText(name) { return this.read(name).toString('utf8'); }
+  stream(name, onPiece, piece = 4 * 1048576) {
+    if (this.resolve(name) === null) throw new Error(`File not found in the export: ${name}`);
+    for (let off = 0; off < this.src.size; off += piece) onPiece(this.src.read(off, Math.min(piece, this.src.size - off)));
+  }
+  subdirs() { return []; }
+  sub() { return this; }
+  close() { this.src.close?.(); }
+}
+
+/** A chosen file is a ZIP (it starts with "PK") or else a chat text file. */
+export function openSourceExport(src) {
+  const head = src.size >= 2 ? Buffer.from(src.read(0, 2)) : Buffer.alloc(0);
+  return head[0] === 0x50 && head[1] === 0x4b ? ZipFS.fromSource(src) : TextFS.fromSource(src);
+}
+
 /** Opens an export given as a path (folder or .zip). Export file systems pass through unchanged. */
 export function openExport(x) {
   if (x instanceof ZipFS || x instanceof DirFS) return x;
   if (x && typeof x === 'object' && typeof x.resolve === 'function' && typeof x.read === 'function') return x; // any export file system (e.g. an unlocked encrypted export)
   const abs = path.resolve(String(x));
   if (fs.statSync(abs).isDirectory()) return new DirFS(abs);
-  return ZipFS.open(abs);
+  const fd = fs.openSync(abs, 'r'), head = Buffer.alloc(2);
+  try { fs.readSync(fd, head, 0, 2, 0); } finally { fs.closeSync(fd); }
+  return head[0] === 0x50 && head[1] === 0x4b ? ZipFS.open(abs) : TextFS.open(abs); // a ZIP, or a single chat text file
 }

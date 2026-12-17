@@ -93,6 +93,7 @@
   .spin { display:inline-block; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r .8s linear infinite; vertical-align:-2px; margin-inline-end:6px; }
   @keyframes r { to { transform:rotate(360deg); } }
   footer { color:var(--mute); font-size:12px; margin-top:24px; }
+  #rmList { max-height:45vh; overflow:auto; }
   #dbgText { width:100%; box-sizing:border-box; min-height:260px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize:vertical; white-space:pre; overflow:auto; }
 </style>
 </head>
@@ -176,10 +177,12 @@
     <h2>Debug tools</h2>
     <p class="small">Only on this page. Make a trimmed copy of your backup that you can hand on for analysis: take out the chats you do not want to share,
       add chats as usual (step 2), and give the copy a NEW recovery key so your real key stays private. All of it happens in this browser; nothing is uploaded.</p>
-    <label for="rmQ"><b>Remove chats from the new backup</b></label>
-    <input type="search" id="rmQ" dir="auto" autocomplete="off" spellcheck="false" placeholder="Search by name or number">
-    <div class="row" style="margin-top:6px"><button type="button" id="rmAll">Select all shown</button><button type="button" id="rmNone">Select none</button></div>
-    <div id="rmList"></div>
+    <p class="small"><a href="#dbg">Jump to the debug report ↓</a></p>
+    <details id="rmBox"><summary><b>Remove chats from the new backup</b></summary>
+      <input type="search" id="rmQ" dir="auto" autocomplete="off" spellcheck="false" placeholder="Search by name or number" aria-label="Search chats to remove" style="margin-top:8px">
+      <div class="row" style="margin-top:6px"><button type="button" id="rmAll">Select all shown</button><button type="button" id="rmNone">Select none</button></div>
+      <div id="rmList"></div>
+    </details>
     <div id="rmSum" class="small" role="status"></div>
     <label class="check" style="margin-top:14px"><input type="checkbox" id="rkOn"><span><b>Protect the new backup with a NEW recovery key</b> (recommended before you hand it on)</span></label>
     <div id="rkBox" hidden>
@@ -229,7 +232,9 @@
     <h2>Debug report</h2>
     <p class="small">What the program knows about a problem, with file names, chat names and phone numbers replaced. It holds no message text, no
       recovery key and no file content. Copy it and send it along with your report. Nothing is sent from this page.</p>
-    <div class="row"><button class="primary" id="dbgCopy" type="button">Copy report</button><button id="dbgCheck" type="button">Run self-check</button><button id="dbgClear" type="button">Clear log</button></div>
+    <div class="row"><button class="primary" id="dbgCopy" type="button">Copy report</button><button id="dbgSave" type="button">Save as file</button><button id="dbgCheck" type="button">Run self-check</button><button id="dbgClear" type="button">Clear log</button></div>
+    <label class="check small" style="margin-top:8px"><input type="checkbox" id="dbgShapes" checked><span>Add the shape of lines that are not messages (system lines, calls, left-out media): known WhatsApp words stay, everything else becomes <code>a</code> / <code>9</code>; names, numbers and links are masked.</span></label>
+    <label class="check small"><input type="checkbox" id="dbgSamples"><span>Also add a few sample lines of that kind with the names replaced. Off by default: read them before you send the report.</span></label>
     <div id="dbgMsg" class="small" role="status"></div>
     <textarea id="dbgText" readonly spellcheck="false" dir="ltr" aria-label="Debug report"></textarea>
   </section>
@@ -275,6 +280,8 @@ function redact(text) {
   return s.replace(/\+\d[\d ()-]{6,}\d/g, '<number>');
 }
 const mb = (n) => `${Math.round(n / 1048576)} MB`;
+/** The debug page asks the engine for more detail in the log (counts, line shapes, times); other pages never do. */
+const dbgOpt = () => (DEBUG ? { debug: { shapes: $('dbgShapes')?.checked !== false, samples: !!$('dbgSamples')?.checked } } : {});
 function dbgLog(text, heap) {
   const sec = ((performance.now() - DBG.t0) / 1000).toFixed(1).padStart(6);
   DBG.lines.push(`[${sec}s] ${redact(text)}${heap ? `  (worker heap ${mb(heap)})` : ''}`);
@@ -306,9 +313,12 @@ function dbgReport() {
   ];
   // What the end of the earlier log says: a page that was ended by the system leaves no error and no "pagehide"; the last lines show where it was.
   const cut = DBG.prev?.length && !DBG.prev.some((l) => /pagehide/.test(l)) ? (() => {
+    const startAt = DBG.prev.map((l) => /api \/api\/import \.\.\./.test(l)).lastIndexOf(true), endAt = DBG.prev.map((l) => /api \/api\/import ok/.test(l)).lastIndexOf(true);
+    const done = endAt > startAt && startAt >= 0; // the last import was logged to its end
     const last = DBG.prev[DBG.prev.length - 1].replace(/^\[[^\]]*\]\s*/, ''), media = [...DBG.prev].reverse().find((l) => /\bmedia: \d+ files done/.test(l));
     return ['--- Where the earlier page ended ---', `Last step logged: ${last}`, media ? `Last media progress: ${media.replace(/^\[[^\]]*\]\s*/, '')}` : 'No media progress was logged before it ended.',
-      'No error and no "pagehide" were logged: the page was most likely ended by the system (on iPhones usually for lack of memory). Memory itself cannot be read in Safari; the sizes above show how far it got.'];
+      done ? 'The run itself had finished (the import and the save are logged complete): the page was most likely put away by the system later, while it was in the background. Nothing went wrong during the run.'
+        : 'No error and no "pagehide" were logged: the page was most likely ended by the system (on iPhones usually for lack of memory). Memory itself cannot be read in Safari; the sizes above show how far it got.'];
   })() : [];
   const prev = DBG.prev?.length ? [...cut, '--- The page was loaded before in this tab; this is what it logged ---', ...DBG.prev,
     DBG.prev.some((l) => /pagehide/.test(l)) ? '--- (it left normally: reload or navigation) ---' : '--- (NO "pagehide" at its end: the tab was most likely closed by the browser, for example for lack of memory) ---', ''] : [];
@@ -331,6 +341,12 @@ if (WEB) {
     const text = $('dbgText').value;
     try { await navigator.clipboard.writeText(text); $('dbgMsg').textContent = 'Copied. Paste it into your message.'; }
     catch { $('dbgText').focus(); $('dbgText').select(); $('dbgMsg').textContent = document.execCommand?.('copy') ? 'Copied. Paste it into your message.' : 'Select the text and copy it by hand.'; }
+  };
+  $('dbgSave').onclick = () => { // a file is easier to send than a long text from the clipboard
+    const url = URL.createObjectURL(new Blob([$('dbgText').value], { type: 'text/plain' }));
+    const a = document.createElement('a'); a.href = url; a.download = `debug-report-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}.txt`; a.hidden = true;
+    document.body.append(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
+    $('dbgMsg').textContent = 'Saved as a text file.';
   };
   $('dbgClear').onclick = () => { DBG.lines.length = 0; DBG.prev = null; DBG.errors = 0; try { sessionStorage.removeItem(DBG_KEY); } catch { /* ignore */ } dbgLog('log cleared'); };
   $('dbgCheck').onclick = async () => {
@@ -569,7 +585,7 @@ dropZone($('dropExp'), async (files, entries) => {
       try { const r = await SCI_WEB.dropFolder(entries[i], 'export'); if (r.path) paths.push(r.path); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); }
       continue;
     }
-    if (!/\.zip$/i.test(f.name)) { box($('eMsg'), () => note('warn', t('step2.needZip', { name: f.name }))); continue; }
+    if (!/\.(zip|txt)$/i.test(f.name)) { box($('eMsg'), () => note('warn', t('step2.needZip', { name: f.name }))); continue; }
     box($('eMsg'), () => note('ok', t('step2.readingFile', { name: f.name })));
     const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-requested-with': 'sci' }, body: f });
     const j = await r.json(); if (!r.ok) { box($('eMsg'), () => note('bad', j.error)); continue; }
@@ -604,12 +620,13 @@ document.addEventListener('sci-big', (e) => {
   const mb = e.detail.bytes / 1024 / 1024, size = mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB';
   box($('bigMsg'), () => note('warn', t('web.bigWarn', { size })));
 });
-$('eAddZip').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exports' }); if (r.path?.length) addExports(r.path); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
+$('eAddZip').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exports' }); for (const n of r.ignored ?? []) box($('eMsg'), () => note('warn', t('step2.needZip', { name: n }))); if (r.path?.length) addExports(r.path, r.count); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
 $('eAddDir').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exportFolder' }); if (r.path) addExports([r.path]); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
-async function addExports(paths) {
-  box($('eMsg'), () => note('ok', t('step2.reading')));
+async function addExports(paths, count) {
+  box($('eMsg'), () => note('ok', count ? t('step2.readingN', { n: count }) : t('step2.reading')));
   try {
     const r = await api('/api/exports/add', { paths, tz: S.tz });
+    dbgLog(`exports: ${r.added.length} added, ${r.failed.length} failed${r.failed.length ? ' (' + r.failed.map((f) => f.code ?? 'error').join(', ') + ')' : ''}`);
     for (const v of r.added) {
       const it = { ...v, include: true, me: v.me ?? '' };
       if (!it.needsPassword) { applyDefault(it); linkSameChat(it); }
@@ -642,7 +659,16 @@ function linkSameChat(it) {
   const norm = (x) => (x ?? '').normalize('NFKD').replace(/[̀-ͯـً-ٟ\s‎‏؜⠀]/g, '').toLowerCase();
   const other = S.items.find((o) => o !== it && !o.needsPassword && o.isGroup === it.isGroup && o.include && (norm(o.title) === norm(it.title) || o.phones.some((p) => it.phones.includes(p))));
   if (!other) return;
-  Object.assign(it, { mode: other.mode, chatId: other.chatId, name: other.name, phone: other.phone, me: it.me || other.me, mergedWith: other.fileName, mapping: { ...other.mapping } });
+  const g = other.groupId ?? ('g' + other.id); other.groupId = g;
+  Object.assign(it, { mode: other.mode, chatId: other.chatId, name: other.name, phone: other.phone, me: it.me || other.me, mergedWith: other.fileName, mapping: { ...other.mapping }, groupId: g });
+}
+/** Exports of the same chat share one target: a change on one card (new or existing chat, name, number) is a change on all of them. */
+function syncGroup(it) {
+  if (!it.groupId) return;
+  for (const o of S.items) if (o !== it && o.groupId === it.groupId) {
+    Object.assign(o, { mode: it.mode, chatId: it.chatId, name: it.name, phone: it.phone });
+    for (const [id, v] of [['nm', it.name], ['ph', it.phone]]) { const el = document.getElementById(id + o.id); if (el && el.value !== v) el.value = v; } // the other cards show it at once
+  }
 }
 const chatName = (c) => (c.type === 'self' ? t('card.noteToSelf') : visible(c.name));
 const chatLabel = (c) => t('card.chatLabel', { name: chatName(c) + (c.e164 && c.type !== 'self' && c.name !== c.e164 ? ' (' + c.e164 + ')' : ''), n: c.messageCount });
@@ -732,17 +758,17 @@ function render() {
         it.senders.map((s) => h('option', { value: s, selected: s === it.me }, visible(s, t('card.meBlank')))));
       c.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'small' }, t('card.me')), meSel));
       const sel = chatPick(it, chats, it.isGroup ? t('card.chooseGroup') : t('card.chooseChat'),
-        (e) => { it.chatId = e.target.value; it.mode = 'existing'; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); loadMapping(it); });
+        (e) => { it.chatId = e.target.value; it.mode = 'existing'; it.mapping = {}; it.mapHints = {}; syncGroup(it); render(); schedulePlan(); loadMapping(it); });
       const clashBox = h('div', { class: 'small' });
       const showClash = () => {
         const hit = it.mode === 'new' ? clashOf(it) : null;
         clashBox.replaceChildren(...(hit ? [h('div', { class: 'msg warn' }, t('card.clash', { name: chatName(hit) }), ' ',
-          h('button', { class: 'link', onclick: () => { it.mode = 'existing'; it.chatId = hit.chatId; it.mapping = {}; it.mapHints = {}; render(); schedulePlan(); } }, t('card.useClash')))] : []));
+          h('button', { class: 'link', onclick: () => { it.mode = 'existing'; it.chatId = hit.chatId; it.mapping = {}; it.mapHints = {}; syncGroup(it); render(); schedulePlan(); } }, t('card.useClash')))] : []));
       };
       showClash();
       const sug = it.suggestion && String(it.suggestion.chatId) === String(it.chatId)
         ? h('span', { class: 'badge ' + (it.suggestion.reason === 'partial' ? 'weak' : 'strong') }, t('card.suggested', { why: why(it.suggestion.reason, it.suggestion.detail, it.isGroup) })) : null;
-      const radio = (mode) => h('input', { type: 'radio', name: 'm' + it.id, checked: it.mode === mode, onchange: () => { it.mode = mode; render(); schedulePlan(); } });
+      const radio = (mode) => h('input', { type: 'radio', name: 'm' + it.id, checked: it.mode === mode, onchange: () => { it.mode = mode; syncGroup(it); render(); schedulePlan(); } });
       if (it.isGroup) {
         const group = chats.find((x) => String(x.chatId) === String(it.chatId));
         c.append(h('div', { class: 'target' },
@@ -761,11 +787,13 @@ function render() {
         h('div', { class: 'opt' }, radio('existing'), h('div', { class: 'body' }, h('div', {}, t('card.addExisting'), sug), it.mode === 'existing' ? sel : null)),
         h('div', { class: 'opt' }, radio('new'), h('div', { class: 'body' }, h('div', {}, t('card.createNew')),
           it.mode === 'new' ? h('div', { class: 'grid2' },
-            h('input', { type: 'text', dir: 'auto', value: it.name, placeholder: t('card.namePh'), oninput: (e) => { it.name = e.target.value; schedulePlan(); } }),
-            h('input', { type: 'text', dir: 'ltr', value: it.phone, placeholder: t('card.phonePh'), oninput: (e) => { it.phone = e.target.value; showClash(); schedulePlan(); } })) : null,
+            h('input', { type: 'text', dir: 'auto', id: 'nm' + it.id, value: it.name, placeholder: t('card.namePh'), oninput: (e) => { it.name = e.target.value; syncGroup(it); schedulePlan(); } }),
+            h('input', { type: 'text', dir: 'ltr', id: 'ph' + it.id, value: it.phone, placeholder: t('card.phonePh'), oninput: (e) => { it.phone = e.target.value; syncGroup(it); showClash(); schedulePlan(); } })) : null,
           it.mode === 'new' ? clashBox : null,
           it.mode === 'new' ? h('div', { class: 'small' }, t('card.newNote')) : null))));
-      if (it.mergedWith) c.append(h('div', { class: 'msg ok' }, t('card.merged', { other: it.mergedWith })));
+      if (it.mode === 'existing' || it.isGroup) c.append(h('label', { class: 'check small', style: 'margin-top:8px' },
+        h('input', { type: 'checkbox', checked: it.update !== false, onchange: (e) => { it.update = e.target.checked; schedulePlan(); } }), h('span', {}, t('card.update'))));
+      if (it.mergedWith && it.groupId) c.append(h('div', { class: 'msg ok' }, t('card.merged', { other: it.mergedWith }), ' ', h('button', { class: 'link', onclick: () => { it.groupId = null; it.mergedWith = null; render(); schedulePlan(); } }, t('card.unlink'))));
       c.append(h('div', { class: 'preview', id: 'pv' + it.id }, ''));
     }
     list.append(c);
@@ -858,7 +886,7 @@ const CONTENT = ['text', 'calls', 'image', 'video', 'audio', 'sticker', 'file'];
 const contentOf = () => Object.fromEntries(CONTENT.filter((k) => !$('ct-' + k).checked).map((k) => [k, false]));
 for (const k of CONTENT) $('ct-' + k).onchange = () => schedulePlan();
 const jobsOf = () => S.items.filter((i) => i.include && !i.needsPassword).map((i) => ({
-  id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, content: contentOf(), isGroup: !!i.isGroup,
+  id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, content: contentOf(), isGroup: !!i.isGroup, update: i.update !== false && (i.mode === 'existing' || !!i.isGroup),
   unmapped: i.isGroup ? partnersOf(i).filter((n) => !i.mapping[n]) : [],
   target: i.mode === 'existing' ? { mode: 'existing', chatId: i.chatId, mapping: i.isGroup ? i.mapping : undefined } : { mode: 'new', name: i.name, phone: i.phone },
 }));
@@ -868,7 +896,7 @@ function schedulePlan() {
   if (!S.backup || !(jobs.length || merges.length || editsCount())) return;
   const no = ++S.planNo;
   S.planTimer = setTimeout(async () => {
-    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady), merges, ...editsOf() }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), merges, r }; updatePreview(); } }
+    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady), merges, ...editsOf(), ...dbgOpt() }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), merges, r }; updatePreview(); } }
     catch (e) { if (no === S.planNo) { S.plan = { error: e }; updatePreview(); } }
   }, 350);
 }
@@ -876,7 +904,7 @@ function schedulePlan() {
 const editsOf = () => ({ removals: [...S.removals], rekey: S.rekey.on ? S.rekey.key : undefined });
 const jobReady = (j) => j.me && !j.unmapped?.length && (j.target.mode === 'existing' ? j.target.chatId : j.target.name?.trim() && j.target.phone?.trim());
 function updatePreview() {
-  const jobs = jobsOf(), ms = mergesOn(); const edits = editsCount(); let ok = (jobs.length > 0 || ms.length > 0 || edits > 0) && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0;
+  const jobs = jobsOf(), ms = mergesOn(); const edits = editsCount(); let ok = (jobs.length > 0 || ms.length > 0 || edits > 0) && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0, updTotal = 0;
   const byId = new Map();
   if (S.plan?.r) S.plan.jobs.forEach((j, n) => byId.set(j.id, S.plan.r.results[n]));
   for (const j of jobs) {
@@ -888,8 +916,11 @@ function updatePreview() {
     if (S.plan?.error) { bad(errText(S.plan.error)); continue; }
     if (!res) { ok = false; el?.replaceChildren(spin(t('pv.checking'))); continue; }
     if (!res.ok) { bad(errText(res)); continue; }
-    const st = res.stats, n = addedCount(st); newTotal += n;
-    const parts = [n ? h('span', {}, h('b', {}, t('pv.new', { n })), ` (${describeStats(st)})`) : h('b', {}, t('pv.nothing'))];
+    const st = res.stats, n = addedCount(st); newTotal += n; updTotal += st.updated ?? 0;
+    const parts = n ? [h('span', {}, h('b', {}, t('pv.new', { n })), ` (${describeStats(st)})`)] : st.updated ? [] : [h('b', {}, t('pv.nothing'))];
+    const sep = () => (parts.length ? ' · ' : '');
+    if (st.updated) parts.push(sep() + t('pv.updated', { n: st.updated }));
+    if (st.keptEdited) parts.push(sep() + t('pv.keptEdited', { n: st.keptEdited }));
     if (st.skippedExisting) parts.push(' · ' + t('pv.dups', { n: st.skippedExisting }));
     if (st.skippedFiltered) parts.push(' · ' + t('pv.filtered', { n: st.skippedFiltered }));
     if (st.pollAsText) parts.push(' · ' + t('pv.pollText', { n: st.pollAsText }));
@@ -920,7 +951,7 @@ function updatePreview() {
     ? [jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : null, ms.length ? t('step3.mergeCount', { k: ms.length }) : null,
       S.removals.size ? `${S.removals.size} chat(s) removed.` : null, S.rekey.on ? 'New recovery key.' : null].filter(Boolean).join(' ')
     : t('step3.noChats');
-  $('go').disabled = !(ok && (newTotal > 0 || ms.length > 0 || edits > 0) && $('opath').value.trim()) || S.busy;
+  $('go').disabled = !(ok && (newTotal > 0 || updTotal > 0 || ms.length > 0 || edits > 0) && $('opath').value.trim()) || S.busy;
 }
 $('opath').oninput = updatePreview; $('stk').onchange = schedulePlan;
 
@@ -930,12 +961,13 @@ function saveBox() {
   const status = h('div', { class: 'small', style: 'margin-top:6px' });
   const progress = (done, total) => { status.textContent = t('web.saving', { pct: total ? Math.floor((done * 100) / total) : 0 }); };
   const sizeOf = (bytes) => (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB');
-  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); // iPadOS reports a Mac
   const partsBox = h('div', { class: 'parts' }), partSel = h('select', { id: 'partSel', 'aria-label': t('web.partsLabel') },
-    [['0', t('web.partOne')], ...[500, 1000, 2000].map((n) => [String(n), t('web.partsOf', { n })])].map(([v, l]) => h('option', { value: v, selected: v === (IOS ? '500' : '1000') }, l))); // phones get smaller parts: a big download is a risk there
+    [['0', t('web.partOne')], ...[500, 1000, 2000].map((n) => [String(n), t('web.partsOf', { n })])].map(([v, l]) => h('option', { value: v, selected: v === '0' }, l))); // always ONE ZIP unless the person opens the advanced row and chooses parts
   const showParts = (parts) => {
+    // One ZIP is also offered as a link: the download starts by itself, but a phone may refuse a download that does not start from a tap
     partsBox.replaceChildren(...(parts.length > 1 ? [h('div', { class: 'small' }, t('web.partsReady', { k: parts.length })),
-      ...parts.map((x, i) => h('div', { class: 'row' }, h('a', { href: x.url, download: x.name, class: 'partLink' }, t('web.partLink', { i: i + 1, k: parts.length, size: sizeOf(x.size) }))))] : []));
+      ...parts.map((x, i) => h('div', { class: 'row' }, h('a', { href: x.url, download: x.name, class: 'partLink' }, t('web.partLink', { i: i + 1, k: parts.length, size: sizeOf(x.size) }))))]
+      : [h('div', { class: 'row' }, h('a', { href: parts[0].url, download: parts[0].name, class: 'zipLink', dir: 'ltr' }, `${parts[0].name} (${sizeOf(parts[0].size)})`))]));
     return parts.length > 1 ? { text: t('web.partsReady', { k: parts.length }) } : null;
   };
   const run = (btn, fn, doneText) => async () => {
@@ -945,14 +977,14 @@ function saveBox() {
   };
   const zipBtn = h('button', { class: 'primary' }, t('web.saveZip'));
   zipBtn.onclick = run(zipBtn, async (p) => showParts((await SCI_WEB.saveZip(p, Number(partSel.value))).parts), 'web.saveDone');
-  const kids = [h('div', { class: 'row', style: 'margin-top:10px' }, zipBtn), h('div', { class: 'row small', style: 'margin-top:6px' }, h('span', {}, t('web.partsLabel')), partSel)];
+  const kids = [h('div', { class: 'row', style: 'margin-top:10px' }, zipBtn), h('details', { class: 'small', style: 'margin-top:6px' }, h('summary', {}, t('web.partsLabel')), partSel)];
   if (SCI_WEB.canSaveFolder) { const folderBtn = h('button', {}, t('web.saveFolder')); folderBtn.onclick = run(folderBtn, (p) => SCI_WEB.saveFolder(p), 'web.saveFolderDone'); kids[0].append(folderBtn); }
   kids.push(status, partsBox, h('div', { class: 'small', style: 'margin-top:6px' }, t('web.zipNote')));
   return h('div', {}, kids);
 }
 function resultNode(r) {
   const failed = r.results.filter((x) => !x.ok), failedMerges = [...(r.merges ?? []), ...(r.removal ? [{ ...r.removal, removal: true }] : [])].filter((x) => !x.ok);
-  const valid = r.validation?.ok || (WEB && r.validation?.skipped);
+  const valid = r.validation?.ok || r.validation?.skipped;
   const out = h('div', { class: 'msg ' + (failed.length || failedMerges.length ? 'bad' : valid ? 'ok' : 'warn') });
   if (failed.length || failedMerges.length) out.append(h('div', {}, t('step3.failedHead')), h('ul', { class: 'res' }, [
     ...failed.map((f) => h('li', { dir: 'auto' }, `${visible(f.label)}: ${errText(f)}`)),
@@ -975,7 +1007,7 @@ function resultNode(r) {
 $('go').onclick = async () => {
   S.busy = true; $('go').disabled = true; box($('gMsg')); box($('gStatus'), () => spin(t('step3.running')));
   try {
-    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), merges: mergesOn().map(({ from, into }) => ({ from, into })), ...editsOf(), outPath: $('opath').value.trim() });
+    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), merges: mergesOn().map(({ from, into }) => ({ from, into })), ...editsOf(), outPath: $('opath').value.trim(), ...dbgOpt() });
     box($('gMsg'), () => resultNode(r));
   } catch (e) { box($('gMsg'), () => note('bad', errText(e))); }
   S.busy = false; box($('gStatus')); updatePreview();

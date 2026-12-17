@@ -75,7 +75,7 @@ The browser version (static files, no server code) runs the same program inside 
   host of the site is not someone you trust, do not type your recovery key there - use the desktop version offline.
 - **Headers.** `X-Frame-Options: DENY` / `frame-ancestors 'none'` (no embedding), `nosniff`, no referrer, `Cross-Origin-*` isolation,
   HSTS. Style attributes are allowed inline (`style-src-attr 'unsafe-inline'`) because the interface sets them; scripts are not.
-- **Not available in the browser:** Signal's own validator (replaced by re-checking every new attachment; the output was compared with
+- **Not part of the program:** Signal's own validator (libsignal; used in the automated tests only; replaced by re-checking every new attachment; the output was compared with
   the desktop version in tests), voice conversion, the encrypted spool.
 
 ## Password-protected Telegram exports
@@ -97,10 +97,10 @@ load anything or follow links.
 
 ## Dependencies and installation
 
-- Runtime dependency: `@signalapp/libsignal-client` only. `npm audit` currently reports advisories for packages that
-  libsignal's *type definitions* depend on (`@signalapp/types` with `zod`, `uuid`, `semver`). They are not loaded at
-  runtime (checked: importing libsignal loads none of them), and this program feeds them nothing. Fixing them means
-  waiting for a libsignal release.
+- The program has no runtime dependency except the optional `ffmpeg-static`. `@signalapp/libsignal-client` is a development
+  dependency of the automated tests only. `npm audit` may report advisories for packages that libsignal's *type
+  definitions* depend on (`@signalapp/types` with `zod`, `uuid`, `semver`); they are not loaded at runtime and are not
+  shipped.
 - Electron and ffmpeg-static are pinned to exact versions, and `package-lock.json` pins every package with its hash.
   `ffmpeg-static` downloads a binary in its install script. If you prefer not to run that, install with
   `npm ci --ignore-scripts` and put your own `ffmpeg` on the `PATH` (or set `FFMPEG_PATH`); without ffmpeg voice

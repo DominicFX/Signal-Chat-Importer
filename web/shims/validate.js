@@ -1,3 +1,3 @@
-// `src/validate.js` uses Signal's own validator, which is native code and cannot run in a browser.
-// The browser version never calls it (the API is created with `light: true`): every new attachment is verified instead.
-export function validateMain() { throw new Error("Signal's validator is only available in the desktop version."); }
+// `src/validate.js` can load an optional validator from disk, which a browser cannot do.
+// The browser version never validates this way: every new attachment is verified instead.
+export async function loadValidator() { return null; }

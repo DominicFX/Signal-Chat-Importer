@@ -58,8 +58,11 @@ What is different from the desktop version:
 - Signal's own validator (libsignal) is not part of this program (it is AGPL-licensed native code and does not run in a browser). Instead every **new** attachment is decrypted
   again and compared, and the output of the browser version was checked against the desktop version and against libsignal in
   the automated tests (`test/web.test.js`, and by hand with a larger test backup).
-- Voice messages are **not converted** (no ffmpeg in the browser): they stay Ogg/Opus, which iOS probably cannot play. Use the
-  desktop version for chats with voice messages.
+- Voice messages are converted to AAC (`.m4a`) with the audio codecs of the browser itself (WebCodecs; nothing is downloaded), so
+  Signal on iPhone can play them. This needs a browser that can encode AAC: Safari, and Chrome on Android and on most computers.
+  Where it cannot (for example Firefox), the voice messages stay Ogg/Opus, which iOS probably cannot play, and the result says so;
+  use the desktop version then. **Not yet verified on a phone**: the reading of the Ogg file, the packing into `.m4a` (checked with
+  ffmpeg) and the call of the codecs are tested, but not the AAC encoder of a real iPhone or Android browser.
 - The old media of your backup are only referenced (not loaded) and are copied into the ZIP when you save. A chosen or dropped export
   **ZIP** is read in place (not copied into memory); an export **folder**, the database file and the result are held in memory.
 - **Memory is the limit, but less so since 0.7.0.** The new (already encrypted) media are written to a temporary file in the browser's own
@@ -144,7 +147,7 @@ link, an edited and a pinned message and a poll with an explanation. The group w
 page header and imported into an existing Signal group (a Signal group cannot be created from a backup file); "who am I" is
 not written in a group export, so you choose it. Service lines ("group created", "video chat started/ended", "pinned a
 message") are not imported. Underline and block quotes have no Signal equivalent and stay plain text. **Not verified** because the sample had none of them: photos and videos
-in normal chats, replies and forwards (written as a short `↩`/`↪` line in front of the text), calls, groups with several people who wrote (matching their members to Signal contacts), channels, exports in other Telegram languages, exports split into several `messages2.html` pages, the JSON format, and
+in normal chats, replies (a real Signal reply when the answered message is part of the import, otherwise a short `↩` line in front of the text) and forwards (a `↪` line), calls, groups with several people who wrote (matching their members to Signal contacts), channels, exports in other Telegram languages, exports split into several `messages2.html` pages, the JSON format, and
 restoring the result in the Signal app (the validation and attachment checks pass).
 
 Before anything is written, each card shows a **preview**: how many messages are new and how many are
@@ -239,7 +242,7 @@ message Signal itself created, but not restored in the app yet.
 | Polls | native Signal poll if it has 2-10 options and **no votes**; otherwise the poll stays readable text (Signal polls hold at most 10 options and need to know *who* voted, which the export does not say) | verified |
 | Locations | text with the place name, address and map link (Signal has no location message) | as text |
 
-Not in the export, therefore **not transferable**: replies/quotes (the export contains only the reply text), the
+Not in the export, therefore **not transferable**: replies/quotes of WhatsApp (its export does not say what was answered; Telegram's does), the
 "forwarded" mark, reactions, read receipts, call duration. Not transferred yet: link preview cards, postal addresses
 and photos of contact cards, group events ("X added Y", group icon changes), creating new Signal groups, empty messages.
 Text that was already imported with the typed characters (`*bold*`) is recognized as the same message and not changed.
@@ -291,8 +294,8 @@ only one contact card per message (see the table).
 - Telegram: the export is read from Telegram Desktop's HTML output only. The viewer encryption ("TGX1") is implemented from
   the export's own viewer script; other Telegram versions may use something different and would be reported as damaged.
   Animated stickers (`.tgs`) are files, not Signal stickers. Dates are read as local time (Telegram writes none) - set the
-  time zone to where the export was made. A forwarded or replied message shows the original sender and text only as a
-  prefix line, not as a real Signal reply.
+  time zone to where the export was made. A forwarded message shows the original sender only as a `↪` line. A reply to a message that is part of the
+  same import becomes a real Signal reply (a quote); a reply to a message that is not in the import keeps a `↩` line.
 - Call outcomes are derived from the status text of the export; only the German texts seen so far are known
   ("Keine Antwort", "Beendet", "Auf einem anderen Gerät entgegengenommen"). Others are reported as warnings.
 - Style positions count UTF-16 code units (like Signal's own apps do, as far as I know); the Signal sample had only plain

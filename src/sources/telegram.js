@@ -124,7 +124,8 @@ export function parsePages(pages, { timeZone = 'Europe/Berlin', me = null, reada
       }
       prevTs = ts;
       const who = sender ?? title;
-      const base = { ts, sender: who };
+      const tgId = /^message(-?\d+)$/.exec(node.attrs?.id ?? '')?.[1]; // the id that a reply of another message points to
+      const base = { ts, sender: who, ...(tgId ? { tgId } : {}) };
 
       // text of the message
       const textNode = body.children.find((c) => c.tag === 'div' && hasClass(c, 'text'));
@@ -135,7 +136,12 @@ export function parsePages(pages, { timeZone = 'Europe/Berlin', me = null, reada
       const forwarded = findFirst(body, (x) => hasClass(x, 'forwarded'));
       const prefix = [];
       const reply = body.children.find((c) => c.tag === 'div' && hasClass(c, 'reply_to'));
-      if (reply) prefix.push('↩ ' + textOf(reply).replace(/\s+/g, ' ').trim());
+      const replyLine = reply ? '↩ ' + textOf(reply).replace(/\s+/g, ' ').trim() : null;
+      if (replyLine) prefix.push(replyLine);
+      // Which message is answered: the link in the reply box ("#go_to_message123"). If that message is in the import, the importer makes a real
+      // Signal reply of it; otherwise the line above stays as text.
+      const replyAnchor = reply && findFirst(reply, (x) => x.tag === 'a');
+      const replyTo = replyAnchor ? (/go_to_message(-?\d+)/i.exec(replyAnchor.attrs?.href ?? '') ?? /GoToMessage\((-?\d+)\)/i.exec(replyAnchor.attrs?.onclick ?? ''))?.[1] : undefined;
 
       // media
       const media = findFirst(body, (x) => x.tag === 'div' && hasClass(x, 'media_wrap'));
@@ -153,7 +159,7 @@ export function parsePages(pages, { timeZone = 'Europe/Berlin', me = null, reada
         const href = stickerLink.attrs.href;
         const animated = /\.(tgs|webm)$/i.test(href);
         msg = attach(href, animated ? {} : { sticker: true });
-      } else if (animatedLink) msg = attach(animatedLink.attrs.href);
+      } else if (animatedLink) msg = attach(animatedLink.attrs.href, { gif: true });
       else if (photoLink) msg = attach(photoLink.attrs.href);
       else if (mediaLink && hasClass(mediaLink, 'media_location')) {
         const place = flatText(mediaLink);
@@ -162,7 +168,10 @@ export function parsePages(pages, { timeZone = 'Europe/Berlin', me = null, reada
         delete msg.rich;
       } else if (mediaLink && isLocal(mediaLink.attrs.href)) {
         const voice = hasClass(mediaLink, 'media_voice_message') || /^voice_messages\//.test(mediaLink.attrs.href);
-        msg = attach(mediaLink.attrs.href, voice ? { voice: true } : {});
+        // Telegram Desktop writes an animation whose preview was not exported as a plain video titled "Animation" (its export labels are always English)
+        const titleNode = findFirst(mediaLink, (x) => hasClass(x, 'title'));
+        const animation = hasClass(mediaLink, 'media_video') && titleNode && textOf(titleNode).trim() === 'Animation';
+        msg = attach(mediaLink.attrs.href, voice ? { voice: true } : animation ? { gif: true } : {});
       } else if (mediaLink && hasClass(mediaLink, 'media_call')) {
         sawCall = true;
         const status = flatText(findFirst(mediaLink, (x) => hasClass(x, 'status')) ?? { children: [] });
@@ -191,9 +200,16 @@ export function parsePages(pages, { timeZone = 'Europe/Berlin', me = null, reada
       }
       if (prefix.length && (msg.kind === 'text' || msg.kind === 'attachment')) {
         // the prefix changes the text, so the style ranges (relative to the old text) move by its length
+        const orig = { text: msg.text, rich: msg.rich };
         const head = prefix.join('\n') + '\n';
         if (msg.rich) msg.rich = { text: head + msg.rich.text, ranges: msg.rich.ranges.map((r) => ({ ...r, start: r.start + head.length })) };
         msg.text = msg.text ? head + msg.text : head.trimEnd();
+        if (replyTo && replyLine) { // the same message without the reply line, for when the importer can make a real reply of it
+          const rest = prefix.filter((x) => x !== replyLine), bh = rest.length ? rest.join('\n') + '\n' : '';
+          const text0 = orig.text ? bh + orig.text : bh.trimEnd();
+          msg.replyTo = replyTo;
+          msg.bare = { text: text0, rich: orig.rich ? { text: bh + orig.rich.text, ranges: orig.rich.ranges.map((r) => ({ ...r, start: r.start + bh.length })) } : { text: text0, ranges: [] } };
+        }
       }
       // Telegram text has no WhatsApp markup: literal asterisks etc. must stay as typed, styles come from `rich`
       if (['text', 'attachment', 'poll'].includes(msg.kind) && msg.text && !msg.rich) msg.rich = { text: msg.text, ranges: [] };

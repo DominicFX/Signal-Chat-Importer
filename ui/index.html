@@ -302,6 +302,7 @@ function dbgReport() {
   const head = [
     `Signal Chat Importer ${/^\d/.test(VERSION) ? 'v' + VERSION : '(version unknown)'} - debug report`,
     `Time: ${new Date().toISOString()}   Page: ${location.pathname}`,
+    ...(WEB ? [`Worker (the engine): ${globalThis.SCI_WORKER_VERSION ? 'version ' + globalThis.SCI_WORKER_VERSION + (/^\d/.test(VERSION) && globalThis.SCI_WORKER_VERSION !== VERSION ? ' - NOT the same as the page!' : '') : 'version not reported'}`] : []),
     `Browser: ${nav.userAgent}`,
     `Language: ${nav.language} (interface ${S.lang})   Time zone: ${S.tz || '?'}   Window: ${innerWidth}x${innerHeight} @${devicePixelRatio}x`,
     `CPU cores: ${nav.hardwareConcurrency ?? '?'}   Device memory: ${nav.deviceMemory ? nav.deviceMemory + ' GB (rounded by the browser)' : 'not reported'}   Page heap: ${perf ? `${mb(perf.usedJSHeapSize)} of ${mb(perf.jsHeapSizeLimit)}` : 'not reported'}`,

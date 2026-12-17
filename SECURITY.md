@@ -104,7 +104,7 @@ load anything or follow links.
 - Electron and ffmpeg-static are pinned to exact versions, and `package-lock.json` pins every package with its hash.
   `ffmpeg-static` downloads a binary in its install script. If you prefer not to run that, install with
   `npm ci --ignore-scripts` and put your own `ffmpeg` on the `PATH` (or set `FFMPEG_PATH`); without ffmpeg voice
-  messages stay Ogg/Opus.
+  messages stay Ogg/Opus. (The browser version converts them with the browser's own audio codecs and needs no ffmpeg.)
 - Download releases only from this repository and compare against the source before running anything with your
   recovery key.
 

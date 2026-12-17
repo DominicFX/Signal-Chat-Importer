@@ -262,3 +262,70 @@ test('a one-to-one export is not mistaken for a group', () => {
   const wa = parseChat('[01.01.26, 10:00:00] Anna: Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt.\n[01.01.26, 10:00:05] Anna: Hi\n[01.01.26, 10:00:09] Me: Du hast diese Nachricht gelöscht.');
   assert.ok(!wa.isGroup); assert.equal(wa.me, 'Me');
 });
+
+// A minimal Ogg/Opus file made by hand (no ffmpeg needed): n packets of 20 ms each, in one page per packet group.
+function fakeOpus(n, preSkip = 312) {
+  const page = (packets, seq, header) => {
+    const segs = [];
+    for (const p of packets) { let l = p.length; while (l >= 255) { segs.push(255); l -= 255; } segs.push(l); }
+    const h = Buffer.alloc(27 + segs.length);
+    h.write('OggS', 0, 'latin1'); h[5] = header; h.writeUInt32LE(7, 14); h.writeUInt32LE(seq, 18); h[26] = segs.length;
+    Buffer.from(segs).copy(h, 27);
+    return Buffer.concat([h, ...packets]);
+  };
+  const head = Buffer.alloc(19); head.write('OpusHead', 0, 'latin1'); head[8] = 1; head[9] = 1; head.writeUInt16LE(preSkip, 10); head.writeUInt32LE(48000, 12);
+  const tags = Buffer.concat([Buffer.from('OpusTags', 'latin1'), Buffer.alloc(8)]);
+  const frame = Buffer.from([0x08, 1, 2, 3]); // TOC byte: SILK, 20 ms, one frame
+  return Buffer.concat([page([head], 0, 2), page([tags], 1, 0), page(Array.from({ length: n }, () => frame), 2, 4)]);
+}
+
+test('voice note: the length goes into the file pointer (field 15, a float), so Signal shows it before playing', async () => {
+  const { createAttachmentFactory } = await import('../src/media.js');
+  const { oggOpusSeconds } = await import('../src/ogg.js');
+  const bytes = fakeOpus(150, 960); // 150 x 20 ms = 3.0 s, minus 20 ms the decoder skips
+  assert.ok(Math.abs(oggOpusSeconds(bytes) - 2.98) < 0.001, `seconds ${oggOpusSeconds(bytes)}`);
+  assert.equal(oggOpusSeconds(Buffer.from('plain text')), null);
+  const dir = mkTmp('w2s-voice-len-');
+  const f = '00000001-AUDIO-2026-01-01-10-00-00.opus';
+  fs.writeFileSync(path.join(dir, f), bytes);
+  const factory = createAttachmentFactory(dir, { convertVoice: false });
+  const att = parse(get(parse(get(parse(factory.body({ kind: 'attachment', file: f, text: '' })), 11)), 3));
+  const ptr = parse(get(att, 1));
+  const len = ptr.find((x) => x.f === 15);
+  assert.equal(len.w, 5);
+  assert.ok(Math.abs(len.v.readFloatLE(0) - 2.98) < 0.001);
+  assert.equal(get(att, 2), 1n);
+  // a photo gets no length
+  fs.writeFileSync(path.join(dir, 'a.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const pic = parse(get(parse(get(parse(factory.body({ kind: 'attachment', file: 'a.jpg', text: '' })), 11)), 3));
+  assert.equal(parse(get(pic, 1)).find((x) => x.f === 15), undefined);
+});
+
+test('voice note: a converted file brings its loudness curve into the file pointer (field 14, one byte per bar)', async () => {
+  const { createAttachmentFactory } = await import('../src/media.js');
+  const { withWaveform } = await import('../src/waveform.js');
+  const dir = mkTmp('w2s-voice-bars-');
+  const f = '00000001-AUDIO-2026-01-01-10-00-00.opus';
+  fs.writeFileSync(path.join(dir, f), fakeOpus(150, 960));
+  const bars = Buffer.from([0, 10, 128, 255]);
+  const voiceCache = new Map([[f, withWaveform(Buffer.from('fake m4a'), bars)]]);
+  const factory = createAttachmentFactory(dir, { voiceCache });
+  const ptr = parse(get(parse(get(parse(get(parse(factory.body({ kind: 'attachment', file: f, text: '' })), 11)), 3)), 1));
+  assert.deepEqual([...get(ptr, 14)], [0, 10, 128, 255]);
+  assert.ok(Math.abs(get(ptr, 15).readFloatLE(0) - 2.98) < 0.001, 'the length comes from the Ogg file, not from the converted one');
+  assert.equal(get(ptr, 4).toString(), 'audio/aac');
+});
+
+test('animation: a video that is a GIF gets the GIF flag (it plays in a loop); a normal video, a photo and a voice message do not', async () => {
+  const { createAttachmentFactory } = await import('../src/media.js');
+  const dir = mkTmp('w2s-gif-');
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypmp42'), Buffer.alloc(40)]);
+  for (const f of ['anim.mp4', 'plain.mp4', '00000002-GIF-2026-01-01-10-00-00.mp4']) fs.writeFileSync(path.join(dir, f), mp4);
+  fs.writeFileSync(path.join(dir, 'a.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const factory = createAttachmentFactory(dir, { convertVoice: false });
+  const flagOf = (m) => get(parse(get(parse(get(parse(factory.body({ kind: 'attachment', text: '', ...m })), 11)), 3)), 2);
+  assert.equal(flagOf({ file: 'anim.mp4', gif: true }), 3n);
+  assert.equal(flagOf({ file: '00000002-GIF-2026-01-01-10-00-00.mp4' }), 3n); // by name
+  assert.equal(flagOf({ file: 'plain.mp4' }), undefined);
+  assert.equal(flagOf({ file: 'a.jpg', gif: true }), undefined, 'a photo is never flagged as a loop');
+});

@@ -69,7 +69,8 @@ class CbcStream {
       if (this.rest.length !== 16) throw new Error('bad decrypt');
       const out = this.#run(this.rest); this.rest = new Uint8Array(0);
       const pad = out[out.length - 1];
-      if (pad < 1 || pad > 16) throw new Error('bad decrypt');
+      if (pad < 1 || pad > 16 || pad > out.length) throw new Error('bad decrypt');
+      for (let i = out.length - pad; i < out.length; i++) if (out[i] !== pad) throw new Error('bad decrypt'); // every padding byte must say the same, as in Node
       return out.subarray(0, out.length - pad);
     }
     const pad = 16 - (this.rest.length % 16), last = new Uint8Array(this.rest.length + pad);

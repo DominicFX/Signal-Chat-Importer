@@ -11,15 +11,40 @@ import { isLeftOut } from './content.js';
 
 const CALL_TYPE = { audio: 1n, video: 2n };
 const CALL_DIRECTION = { incoming: 1n, outgoing: 2n };
-const CALL_STATE = { ACCEPTED: 1n, NOT_ACCEPTED: 2n, MISSED: 3n };
+// MISSED_NOTIFICATION_PROFILE: an incoming call that a Focus / Do Not Disturb mode silenced; Signal for iPhone shows it as such
+const CALL_STATE = { ACCEPTED: 1n, NOT_ACCEPTED: 2n, MISSED: 3n, MISSED_NOTIFICATION_PROFILE: 4n };
 
 const second = (ms) => BigInt(ms) / 1000n;
+// A Telegram reply that could not become a real Signal reply starts with a line "↩ ..." (the answered message). It is left out when messages are
+// compared, so the same message is found whether it was imported with that line or as a real reply.
+const stripReply = (t) => (t ?? '').replace(/^↩ [^\n]*(?:\n|$)/, '');
+
+const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', m4a: 'audio/mp4', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', pdf: 'application/pdf' };
+const mimeOfName = (name) => MIME[/\.([a-z0-9]+)$/i.exec(name ?? '')?.[1]?.toLowerCase()] ?? 'application/octet-stream';
+const trimBytes = (t, max) => { let b = Buffer.from(t, 'utf8'); if (b.length <= max) return t; b = b.subarray(0, max); let s = b.toString('utf8'); return s.replace(/\uFFFD+$/, ''); };
+
+/** The "quote" part of a Signal reply: which message (its sent time and author) and what it said. */
+function quoteOf({ sentAt, authorId, text, file }) {
+  const body = (text ?? '').trim();
+  if (!body && !file) return null;
+  return enc.msg(1, [
+    enc.uint(1, sentAt), enc.uint(2, authorId),
+    body ? enc.msg(3, [enc.str(1, trimBytes(body, 2048))]) : null,
+    !body && file ? enc.msg(4, [enc.str(1, mimeOfName(file)), enc.str(2, file.split('/').pop())]) : null,
+    enc.uint(5, 1n), // type NORMAL
+  ]);
+}
+/** A standard message (field 11) with a quote put in front of its other parts. */
+function withQuote(body, quote) {
+  const std = get(parse(body), 11);
+  return std ? enc.msg(11, [quote, std]) : body;
+}
 // Compared without WhatsApp markup: an export imported before (literal *bold*) and after the style conversion is the same message.
 const clean = (t) => stripBidi(plainText((t ?? '').normalize('NFC').replace(/\r\n?/g, '\n'))).trim();
 
 /** Comparable fingerprint of a message: who, which second, what kind (and the text for plain text messages). */
 export function messageKey(authorId, dateSent, kind, text = '') {
-  return `${authorId}|${second(dateSent)}|${kind}${kind === 'text' || kind === 'poll' ? '|' + clean(text) : ''}`;
+  return `${authorId}|${second(dateSent)}|${kind}${kind === 'text' || kind === 'poll' ? '|' + clean(stripReply(text)) : ''}`;
 }
 
 /** "sender|time" of every message of a chat (any kind): the times that are already taken. */
@@ -244,6 +269,9 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
   const recipients = group ? group.members : [contactId];
   // Debug page only: what became of every message of the export (by its time), so that a report can show it month by month.
   const note = (what, ts) => { if (tally) tally(what, ts); };
+  // Telegram replies: where every message of this import ended up (its Signal sent time and author), by its Telegram id.
+  const placed = new Map();
+  const place = (raw, authorId, sent) => { if (raw.tgId !== undefined) placed.set(raw.tgId, { sentAt: BigInt(sent), authorId, text: raw.bare?.text ?? raw.text, file: raw.kind === 'attachment' ? raw.file : null }); };
 
   // Pass 1: what every message is, and which old message it is exactly (sender, second, kind, text).
   let list = [];
@@ -264,6 +292,7 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
     const old = byKey.get(key)?.find((o) => !o.used) ?? null;
     if (old) {
       old.used = true; stats.matchedExact++;
+      place(m, authorId, old.dateSent ?? dateSent);
       if (!update) { stats.skippedExisting++; note('existing', m.ts); continue; }
     }
     list.push({ m, kind, isContact, direction, authorId, dateSent, key, old });
@@ -276,8 +305,17 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
     if (e.old || e.kind !== 'text') continue;
     for (const d of [1, -1, 2, -2]) {
       const o = byKey.get(messageKey(e.authorId, e.dateSent + BigInt(d * 1000), 'text', e.m.text))?.find((x) => !x.used);
-      if (o) { o.used = true; e.near = true; stats.matchedNear++; break; }
+      if (o) { o.used = true; e.near = true; stats.matchedNear++; place(e.m, e.authorId, o.dateSent ?? e.dateSent); break; }
     }
+  }
+  // Pass 1c: in an export without media a picture with a caption is "Bild weggelassen" plus the caption. If the chat already holds that picture
+  // (from the other export) with the same caption, the caption is not a new message.
+  const captionOf = (o) => { const f = get(o.item, 11); const b = f ? get(parse(get(parse(f), 2) ?? Buffer.alloc(0)), 1) : null; return b ? b.toString('utf8') : ''; };
+  for (const e of list) {
+    if (e.old || e.near || e.kind !== 'text' || !e.m.captionOfOmitted) continue;
+    const want = e.m.text.trim(), sec = second(e.dateSent);
+    const o = olds.find((x) => x.kind === 'media' && x.authorId === e.authorId && Math.abs(Number(second(x.dateSent) - sec)) <= 2 && captionOf(x).trim() === want);
+    if (o) { e.near = true; place(e.m, e.authorId, o.dateSent ?? e.dateSent); }
   }
   list = list.filter((e) => { if (!e.near) return true; stats.skippedExisting++; note('existing', e.m.ts); return false; }); // already there: nothing to add or change
 
@@ -295,7 +333,11 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
 
   // Pass 3: build.
   for (const e of list) {
-    const { m, kind, isContact, direction, authorId, dateSent } = e;
+    const { kind, isContact, direction, authorId, dateSent } = e;
+    // A Telegram reply to a message that is part of this import becomes a real Signal reply (quote); the "↩ ..." line is then not needed.
+    const answered = e.m.replyTo !== undefined && e.m.bare && (kind === 'text' || (kind === 'attachment' && !isContact)) ? placed.get(e.m.replyTo) : undefined;
+    const quote = answered ? quoteOf(answered) : null;
+    const m = quote ? { ...e.m, text: e.m.bare.text, rich: e.m.bare.rich } : e.m;
     let old = e.old;
     if (!old && update) { old = pair(e); if (old) stats.matchedPaired++; }
     const counted = isContact ? 'contact' : kind;
@@ -303,6 +345,7 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
     if (old && (old.kind === 'contact' && isContact || old.kind === 'deleted' && kind === 'deleted' || old.kind === 'poll' && kind === 'poll')) { stats.skippedExisting++; note('existing', m.ts); continue; }
 
     const sentAt = old ? dateSent : freeTime(authorId, dateSent); // an updated message keeps the time it has
+    place(e.m, authorId, old?.dateSent && second(old.dateSent) === second(sentAt) ? old.dateSent : sentAt);
     let body, rebuilt = false;
     if (kind === 'text') {
       body = enc.msg(11, [textBody(m.rich ?? m.text, { always: true })]);
@@ -340,6 +383,7 @@ export function buildFrames(frames, target, messages, attachmentBody = null, { c
       if (!body) { stats.skippedOther++; note('skipped', m.ts); continue; }
     } else { stats.skippedOther++; note('skipped', m.ts); continue; }
 
+    if (quote && body && get(parse(body), 11)) body = withQuote(body, quote);
     const frame = chatItem({ chatId, authorId, dateSent: sentAt, direction, recipients, body });
     if (old) {
       const merged = carryOver(old, parse(get(parse(frame), 4)));

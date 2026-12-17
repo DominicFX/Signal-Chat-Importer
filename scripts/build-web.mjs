@@ -44,7 +44,7 @@ await build({
   bundle: true, format: 'iife', target: ['es2022', 'chrome110', 'safari16', 'firefox115'],
   platform: 'browser', minify: false, legalComments: 'none', logLevel: 'warning',
   inject: [shim('inject.js')],
-  define: { 'import.meta.url': '"file:///browser/"' },
+  define: { 'import.meta.url': '"file:///browser/"', __SCI_VERSION__: JSON.stringify(JSON.parse(read('package.json')).version) },
   plugins: [plugin],
 });
 

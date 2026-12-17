@@ -23,12 +23,13 @@ const HEAVY = new Set(['/api/plan', '/api/import', '/api/backup']);
  * @param {object} [o]
  * @param {Function|null} [o.pickPath]  opens a file or folder dialog (desktop); null where there is none
  * @param {string|null} [o.prefsPath]   where interface language, time zone and privacy settings are remembered
+ * @param {Function} [o.voiceConverter]    async (bytes) => Buffer|null: converts one Ogg/Opus voice message to .m4a (the browser version, see src/voice.js)
  * @param {boolean} [o.convertVoice]    default for voice-message conversion (the browser version cannot convert)
  * @param {boolean} [o.light]           browser version: no external validation, and only the new attachments
  *                                      are decrypted again (the old media files are copied unchanged and are never loaded into memory)
  * @param {Function|null} [o.onLock]    called after everything was wiped from memory (the browser version also wipes its file system)
  */
-export function createApi({ pickPath = null, prefsPath = null, idleMinutes = null, idleCheckMs = 5_000, maxUploadBytes = 8 * 1024 ** 3, convertVoice = null, light = false, onLock = null, log = null, stash = null, stashStream = null } = {}) {
+export function createApi({ pickPath = null, prefsPath = null, idleMinutes = null, idleCheckMs = 5_000, maxUploadBytes = 8 * 1024 ** 3, convertVoice = null, voiceConverter = null, light = false, onLock = null, log = null, stash = null, stashStream = null } = {}) {
   const note = (text) => { try { log?.(text); } catch { /* a broken logger must never break an import */ } };
   let tmpRoot = null;               // only for an unpacked (still encrypted) Signal backup; created when needed
   let session = null;               // the opened Signal backup: { snapshotDir, k (derived keys), frames, summary } - memory only, the key text is not kept
@@ -249,7 +250,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/import'({ jobs, merges, removals, rekey, outPath, debug }) {
       if (!session) throw new UserError('openBackupFirst');
       if (!outPath) throw new UserError('needOutputFolder');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, debug: debugOf(debug), stash, stashStream, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), ...toEdits({ removals, rekey }), outDir: path.resolve(outPath), log: note, debug: debugOf(debug), stash, stashStream, voiceConverter, convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
     },
   };
 

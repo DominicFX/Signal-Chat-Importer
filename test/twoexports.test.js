@@ -29,14 +29,17 @@ async function run(order) {
   }
   const plan = await runJobs({ snapshotDir: dir, key: aep, outDir: null, jobs });
   const out = path.join(root, 'out');
-  const r = await runJobs({ snapshotDir: dir, key: aep, outDir: out, validate: null, jobs });
-  return { plan, r, out, aep };
+  const log = [];
+  const r = await runJobs({ snapshotDir: dir, key: aep, outDir: out, validate: null, jobs, debug: { shapes: false }, log: (l) => log.push(l) });
+  return { plan, r, out, aep, log };
 }
 
 for (const order of [['zip', 'txt'], ['txt', 'zip']]) {
   test(`one person twice, new chat, partly overlapping (${order.join(' then ')}): one chat with every message once`, async () => {
-    const { plan, r, out, aep } = await run(order);
+    const { plan, r, out, aep, log } = await run(order);
     assert.ok(r.results.every((x) => x.ok), JSON.stringify(r.results.map((x) => x.error)));
+    assert.ok(log.some((l) => /written file: structure of a picture message, ours, incoming, file in backup, one attachment: \{.*"image\/jpeg"/.test(l)), 'the debug report shows the structure of a picture message');
+    assert.ok(log.some((l) => /written file: chat #\d+ twin media \{"ofMedia":1,"twinPairs":0,/.test(l)), 'and looks for pictures in a row that look the same');
     assert.equal(r.results[0].createdChat?.phone, '+4915550199 01'.replace(' ', ''));
     assert.equal(r.results[1].mergedIntoNewChat, true, 'the second export goes into the chat the first one made');
     assert.ok(r.results[1].stats.skippedExisting >= 2, 'what both exports have is skipped the second time');
@@ -49,3 +52,20 @@ for (const order of [['zip', 'txt'], ['txt', 'zip']]) {
     assert.equal(r.newMedia, order[0] === 'zip' ? 1 : 1, 'the photo is stored once');
   });
 }
+
+test('a caption in an export without media ("Bild weggelassen" + caption) is not added next to the picture the other export has', async () => {
+  const root = mkTmp('cap-');
+  const { aep, dir } = makeBackup(root);
+  const zip = path.join(root, 'WhatsApp Chat - Anna.zip');
+  fs.writeFileSync(zip, zipSync({ '_chat.txt': Buffer.from([`${at('10:00:00')} Anna: Hallo`, `${at('10:02:00')} Anna: <Anhang: 0001-PHOTO-2026.jpg>\nSchau mal`].join('\n') + '\n'), '0001-PHOTO-2026.jpg': JPEG }));
+  const txt = path.join(root, 'WhatsApp Chat mit Anna.txt');
+  fs.writeFileSync(txt, [`${at('10:00:00')} Anna: Hallo`, `${at('10:02:00')} Anna: Schau mal ${'\u200e'}Bild weggelassen`, `${at('10:03:00')} Anna: Bild weggelassen\nNur im Text`].join('\n') + '\n');
+  const jobs = [];
+  for (const f of [zip, txt]) { const prep = await prepareExport(f); jobs.push({ label: f, exportDir: prep.dir, source: prep.source, me: 'Ich', timeZone: 'UTC', target: { mode: 'new', name: 'Anna Beispiel', phone: '+49 155 50199 01' } }); }
+  const out = path.join(root, 'out');
+  const r = await runJobs({ snapshotDir: dir, key: aep, outDir: out, validate: null, jobs });
+  assert.ok(r.results.every((x) => x.ok));
+  const snap = findSnapshots(out).at(-1), k = deriveKeys(snap, aep);
+  const chat = summarize(readFrames(snap, k.mbk)).chats.find((c) => c.recipient?.e164 === '+4915550199' + '01');
+  assert.equal(chat.messageCount, 3, 'Hallo, the photo with its caption, and the caption that only the text export has (without the placeholder line)');
+});

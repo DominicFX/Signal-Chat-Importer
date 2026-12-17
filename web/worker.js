@@ -7,11 +7,15 @@
 import { createApi } from '../src/api.js';
 import { __vfs, rmSync, mkdirSync } from 'node:fs';
 import { zipParts, writeToDirectory } from './zipwriter.js';
+import { opusToM4a, webCodecsVoiceSupported } from '../src/voice.js';
+let voiceSupported = null;
+const voiceSupport = () => (voiceSupported ??= webCodecsVoiceSupported());
 
 const BACKUP = '/backup', EXPORTS = '/exports', OUT = '/out';
 
 const api = createApi({
-  convertVoice: false,                 // no ffmpeg in the browser: voice messages stay Ogg/Opus
+  convertVoice: true,                  // no ffmpeg in the browser: the browser's own audio codecs (WebCodecs) convert Ogg/Opus to AAC, where it has an AAC encoder
+  voiceConverter: (bytes) => voiceSupport().then((ok) => (ok ? opusToM4a(bytes) : null)),
   light: true,                         // Signal's own validator is native code; every new attachment is verified instead
   maxUploadBytes: 3 * 1024 ** 3,
   idleMinutes: 15,
@@ -128,4 +132,4 @@ self.onmessage = async ({ data }) => {
     post({ id, ok: false, error: e.payload ?? errorOf(e) });
   }
 };
-post({ event: 'ready' });
+post({ event: 'ready', version: typeof __SCI_VERSION__ === 'string' ? __SCI_VERSION__ : null }); // the page compares it with its own version

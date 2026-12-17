@@ -63,6 +63,20 @@ test('update: a call that was read wrongly is corrected and keeps its call id', 
   assert.equal(get(parse(get(parse(get(parse(parse(fresh)[0].v), 15)), 7)), 4), 1n); // ACCEPTED
 });
 
+test('update: a call that an older version wrote as plain "missed" becomes "missed because of Focus" and keeps its call id', () => {
+  const { frames } = makeBackup(mkTmp('upd-'));
+  const first = run(frames, [call(20, 'MISSED')], true);
+  const withCall = [...frames, ...first.frames];
+  const state = (raw) => get(parse(get(parse(get(parse(parse(raw)[0].v), 15)), 7)), 4);
+  const idOf = (raw) => get(parse(get(parse(get(parse(parse(raw)[0].v), 15)), 7)), 1);
+  assert.equal(state(first.frames[0]), 3n);
+  const r = run(withCall, [call(20, 'MISSED_NOTIFICATION_PROFILE')]);
+  assert.equal(r.stats.updated, 1);
+  const [, fresh] = [...r.replace][0];
+  assert.equal(state(fresh), 4n); // MISSED_NOTIFICATION_PROFILE, which Signal for iPhone shows as missed because of Do Not Disturb
+  assert.equal(idOf(fresh), idOf(first.frames[0]));
+});
+
 test('update: what only Signal knows stays (read state, exact time, extra parts of the text message)', () => {
   const { frames } = makeBackup(mkTmp('upd-'));
   const old = itemOf(frames, 'Hallo');

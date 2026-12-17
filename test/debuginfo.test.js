@@ -148,3 +148,62 @@ test('debug through the pipeline: the second export of a chat is compared with t
   assert.match(all, /end result: chat #\d+ stretches of 3\+ days without a message: 2026-02-03\.\.2026-02-19 \(17 days\)/);
   assert.ok(!/Hallo|Welt|spaet|Anna|Test/.test(all.replace(/Anna Test/g, '')), 'no text in the log');
 });
+
+// Structure dump and twin pictures of the debug report (invented frames, no content)
+import { enc, parse } from '../src/protobuf.js';
+import { skeleton, mediaShapes, twinMedia, indexInfo } from '../src/debugInfo.js';
+import crypto from 'node:crypto';
+import { indexEntry } from '../src/media.js';
+const pic = ({ chat = 1, author = 2, t, out = false, hashByte = 1, w = 1080, h = 1920, size = 500000, file = true }) => enc.msg(4, [
+  enc.uint(1, chat), enc.uint(2, author), enc.uint(3, t),
+  out ? enc.msg(9, []) : enc.msg(8, []),
+  enc.msg(11, [enc.msg(3, [enc.msg(1, [
+    enc.str(4, 'image/jpeg'), enc.str(7, 'secret-name.jpg'), enc.uint(8, w), enc.uint(9, h),
+    enc.msg(13, [enc.bytes(1, Buffer.alloc(64, 7)), enc.uint(3, size), file ? enc.bytes(9, Buffer.alloc(32, 3)) : Buffer.alloc(0), file ? enc.bytes(10, Buffer.alloc(32, hashByte)) : Buffer.alloc(0)]),
+  ]), enc.uint(3, 1)])]),
+]);
+const frames = (...items) => [Buffer.alloc(0), ...items];
+
+test('skeleton shows field numbers, lengths and mime types, but no names and no times', () => {
+  const sk = skeleton(parse(pic({ t: 1700000000123 }))[0].v);
+  assert.match(sk, /"image\/jpeg"/);
+  assert.match(sk, /7:b15/); // the file name only as a length
+  assert.ok(!sk.includes('secret'));
+  assert.ok(!sk.includes('1700000000123'));
+  assert.match(sk, /3:n/); // the time is only "a big number"
+});
+
+test('mediaShapes tells ours from Signal\'s own and by direction', () => {
+  const lines = mediaShapes(frames(pic({ chat: 5, t: 1, out: true }), pic({ chat: 5, t: 2 }), pic({ chat: 9, t: 3, file: false })), new Set([5]));
+  assert.equal(lines.length, 3);
+  assert.ok(lines[0].startsWith('ours, '), 'ours come first');
+  assert.ok(lines.some((l) => l.startsWith('ours, outgoing, file in backup, one attachment: {')));
+  assert.ok(lines.some((l) => l.startsWith('ours, incoming, file in backup')));
+  assert.ok(lines.some((l) => l.startsWith('Signal own, incoming, no file in backup')));
+});
+
+test('twinMedia counts pictures in a row that look like one picture twice', () => {
+  const same = twinMedia(frames(pic({ t: 1000, out: true }), pic({ t: 1400, out: true }), pic({ t: 600000, out: true })), 1);
+  assert.deepEqual(same, { ofMedia: 3, twinPairs: 1, sameFile: 1, outgoing: 1, gapUnder1s: 1, gapUnder10s: 0, gapUnder120s: 0 });
+  const other = twinMedia(frames(pic({ t: 1000 }), pic({ t: 5000, hashByte: 2, w: 1081 }), pic({ t: 9000, author: 3 })), 1);
+  assert.equal(other.twinPairs, 0);
+  const near = twinMedia(frames(pic({ t: 1000 }), pic({ t: 40000, hashByte: 2, size: 505000 })), 1);
+  assert.equal(near.twinPairs, 1); assert.equal(near.sameFile, 0); assert.equal(near.gapUnder120s, 1);
+});
+
+test('mediaShapes keeps ours even when Signal\'s own messages come first and are many, and an album is cut short', () => {
+  const own = Array.from({ length: 30 }, (_, i) => pic({ chat: 9, t: i + 1, out: i % 2 === 0, file: i % 3 === 0 }));
+  const album = enc.msg(4, [enc.uint(1, 9), enc.uint(2, 2), enc.uint(3, 99), enc.msg(8, []), enc.msg(11, [...Array.from({ length: 6 }, () => enc.msg(3, [enc.msg(1, [enc.str(4, 'image/png')]), enc.uint(3, 1)]))])]);
+  const lines = mediaShapes(frames(...own, album, pic({ chat: 5, t: 500, out: true })), new Set([5n]));
+  assert.ok(lines.some((l) => l.startsWith('ours, outgoing, file in backup, one attachment')), lines.join('\n'));
+  const several = lines.find((l) => l.includes('several attachments'));
+  assert.match(several, /3:\.\.\.\+4/, 'only the first two attachments are written out, the rest is counted');
+  assert.ok(lines.length <= 12);
+});
+
+test('indexInfo compares the list of media files with what the messages point to', () => {
+  const name = (hashByte) => crypto.createHash('sha256').update(Buffer.concat([Buffer.alloc(32, hashByte), Buffer.alloc(32, 3)])).digest('hex');
+  const idx = Buffer.concat([indexEntry(name(1)), indexEntry(name(1)), indexEntry(name(2)), indexEntry(name(9))]);
+  const r = indexInfo(frames(pic({ t: 1, hashByte: 1 }), pic({ t: 2, hashByte: 2 }), pic({ t: 3, hashByte: 2 }), pic({ t: 4, hashByte: 5 }), pic({ t: 5, hashByte: 6, file: false })), idx);
+  assert.deepEqual(r, { entries: 4, different: 3, filesUsed: 3, usedMoreThanOnce: 1, listedButUnused: 1, usedButNotListed: 1 });
+});

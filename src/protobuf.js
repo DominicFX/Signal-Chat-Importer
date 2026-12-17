@@ -46,6 +46,8 @@ const tag = (f, w) => varint((BigInt(f) << 3n) | BigInt(w));
 /** Field encoders. Empty/undefined values produce nothing unless `always` is set. */
 export const enc = {
   uint(f, v, always = false) { return v === undefined || v === null || (!always && BigInt(v) === 0n) ? Buffer.alloc(0) : Buffer.concat([tag(f, 0), varint(v)]); },
+  /** A 32-bit float (wire type 5). */
+  float32(f, v) { if (!(v > 0)) return Buffer.alloc(0); const b = Buffer.alloc(4); b.writeFloatLE(v); return Buffer.concat([tag(f, 5), b]); },
   bool(f, v) { return v ? Buffer.concat([tag(f, 0), Buffer.from([1])]) : Buffer.alloc(0); },
   bytes(f, v, always = false) { if (v === undefined || v === null) return Buffer.alloc(0); const b = Buffer.from(v); return !always && b.length === 0 ? Buffer.alloc(0) : Buffer.concat([tag(f, 2), varint(b.length), b]); },
   str(f, v, always = false) { return v === undefined || v === null ? Buffer.alloc(0) : enc.bytes(f, Buffer.from(String(v), 'utf8'), always); },

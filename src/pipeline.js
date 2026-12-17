@@ -9,8 +9,9 @@ import { removeChats } from './remove.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
 import { loadValidator } from './validate.js';
+import { convertVoices } from './voice.js';
 import { ZipFS, openExport, openSourceExport } from './zipfs.js';
-import { kindCounts, messageKinds, lineShapes, makeTally, monthCounts, mediaChecks, makeCompare, dayGaps, orderInfo } from './debugInfo.js';
+import { kindCounts, messageKinds, lineShapes, makeTally, monthCounts, mediaChecks, makeCompare, dayGaps, orderInfo, fileChecks, mediaShapes, twinMedia, indexInfo } from './debugInfo.js';
 import { detectSource } from './sources/index.js';
 
 /**
@@ -114,6 +115,10 @@ export async function runJobs(o) {
           for (const [shape, text] of ls.samples) log(`${at}: sample of "${shape}": ${text}`);
         }
       }
+      if (dbg) { // texts that still hold a placeholder word of an export without media (a count only, never the text)
+        const n = loaded.messages.filter((x) => x.kind === 'text' && /weggelassen|ausgeschlossen|omitted/i.test(x.text ?? '')).length, c = loaded.messages.filter((x) => x.captionOfOmitted).length;
+        log(`debug: job ${results.length}: captions with the placeholder cut off ${c}, texts that still contain a placeholder word ${n}`);
+      }
       if (dbg) { const g = dayGaps(loaded.messages.map((x) => x.ts)); log(`${`debug: job ${results.length}`}: stretches of 3+ days without a message in the export: ${g.total ? g.list.join(', ') + (g.total > g.list.length ? ` and ${g.total - g.list.length} more` : '') : 'none'}`); }
       if (!loaded.me) throw new UserError('noMe');
       let chat;
@@ -139,7 +144,14 @@ export async function runJobs(o) {
           res.createdChat = { name: job.target.name, phone: `+${digits}` };
         }
       }
-      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null, stash: o.stash ?? null, stashStream: o.stashStream ?? null, log });
+      // Voice messages: the browser converts them with its own audio codecs, which is asynchronous, so it is done before the messages are built.
+      let voiceCache = null;
+      if (!dryRun && o.voiceConverter && (job.convertVoice ?? o.convertVoice ?? true)) {
+        const v = await convertVoices(job.exportDir, loaded.messages, o.voiceConverter, { content: job.content, log });
+        voiceCache = v.done;
+        if (v.failed) warnings.push(`${v.failed} voice message(s) could not be converted to AAC (this browser may have no AAC encoder) - they stay Ogg/Opus and may not play on iOS.`);
+      }
+      const media = dryRun ? createDryRunFactory(job.exportDir) : createAttachmentFactory(job.exportDir, { voiceCache, stickers: job.stickers ?? 'sticker', convertVoice: job.convertVoice ?? o.convertVoice ?? true, scratchDir: o.scratchDir ?? null, stash: o.stash ?? null, stashStream: o.stashStream ?? null, log });
       const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
       if (chat.recipient?.type === 'group') {
         // Every sender of the export (except you) must be matched with a member of the Signal group.
@@ -252,8 +264,12 @@ export async function runJobs(o) {
       log(`debug: written file read back: ${back.length} frames`);
       for (const id of touched) if (alive.has(id)) {
         log(`debug: written file: chat #${id} ${JSON.stringify(orderInfo(back, id))}`);
+        log(`debug: written file: chat #${id} file checks ${JSON.stringify(fileChecks(back, id))}`);
+        log(`debug: written file: chat #${id} twin media ${JSON.stringify(twinMedia(back, id))}`);
         for (const [month, row] of monthCounts(back, id)) log(`debug: written file: chat #${id} month ${month}: ${JSON.stringify(row)}`);
       }
+      log(`debug: written file: list of media files ${JSON.stringify(indexInfo(back, fs.readFileSync(path.join(written.dir, 'files'))))}`);
+      for (const line of mediaShapes(back, touched)) log(`debug: written file: structure of a picture message, ${line}`);
     } catch (e) { log(`debug: reading the written file back failed: ${e.message}`); }
   }
   lap('encrypting and writing the snapshot', tStep); tStep = clock();

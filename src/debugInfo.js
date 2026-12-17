@@ -2,7 +2,8 @@
 // counts, and the *shape* of lines the program does not turn into a message. A shape keeps WhatsApp's own words (a fixed list) and
 // replaces everything else: a word by `a`, digits by `9`, names of senders, numbers and links by <S>, <N> and <URL>.
 import { existingItems } from './importer.js';
-import { parse, get } from './protobuf.js';
+import crypto from 'node:crypto';
+import { parse, get, readVarint } from './protobuf.js';
 
 /** Messages of a chat by kind, for before/after comparisons ({ text: 12, media: 3, call: 1 }). */
 export function kindCounts(frames, chatId) {
@@ -197,4 +198,163 @@ export function orderInfo(frames, chatId) {
   });
   const day = (t) => (t === null ? '-' : new Date(Number(t)).toISOString().slice(0, 10));
   return { count, first: day(first), last: day(last), inversions };
+}
+
+/**
+ * Checks of what the written file holds for one chat, to tell a duplicate in the file from a duplicate that only Signal shows (counts only):
+ *  - sameSenderAndTime: messages that share sender and sent time to the millisecond (Signal confuses those)
+ *  - messagesWithSeveralFiles: messages that carry more than one attachment
+ *  - mediaMessages / distinctFiles: media messages, and how many different files (by hash) they point to
+ *  - filesInSeveralMessages: files that more than one message points to
+ *  - fileKeyTwice: messages whose attachment key (the random 64 bytes of the locator) is the same as another message's
+ */
+export function fileChecks(frames, chatId) {
+  const times = new Set(), hashes = new Map(), keys = new Set();
+  let sameSenderAndTime = 0, several = 0, media = 0, keyTwice = 0;
+  frames.forEach((raw, i) => {
+    if (i === 0) return;
+    const top = parse(raw)[0];
+    if (top.f !== 4) return;
+    const item = parse(top.v);
+    if (get(item, 1) !== chatId) return;
+    const t = `${get(item, 2)}|${get(item, 3)}`;
+    if (times.has(t)) sameSenderAndTime++; else times.add(t);
+    const std = get(item, 11);
+    if (!std) return;
+    const atts = parse(std).filter((x) => x.f === 3);
+    if (!atts.length) return;
+    media++;
+    if (atts.length > 1) several++;
+    for (const a of atts) {
+      const pointer = get(parse(a.v), 1), locator = pointer ? get(parse(pointer), 13) : null;
+      if (!locator) continue;
+      const loc = parse(locator), hash = get(loc, 10), key = get(loc, 1);
+      if (hash) { const h = hash.toString('hex'); hashes.set(h, (hashes.get(h) ?? 0) + 1); }
+      if (key) { const k = key.toString('hex'); if (keys.has(k)) keyTwice++; else keys.add(k); }
+    }
+  });
+  return { sameSenderAndTime, mediaMessages: media, messagesWithSeveralFiles: several, distinctFiles: hashes.size, filesInSeveralMessages: [...hashes.values()].filter((n) => n > 1).length, fileKeyTwice: keyTwice };
+}
+
+/** Reads protobuf strictly: null when the bytes are not exactly one well-formed message (so text and raw bytes are not taken for a message). */
+function strictParse(b) {
+  const out = [];
+  let p = 0;
+  try {
+    while (p < b.length) {
+      let tag, v;
+      [tag, p] = readVarint(b, p);
+      const f = Number(tag >> 3n), w = Number(tag & 7n);
+      if (f < 1 || f > 40) return null;
+      if (w === 0) { [v, p] = readVarint(b, p); out.push({ f, w, v }); }
+      else if (w === 2) { let l; [l, p] = readVarint(b, p); if (p + Number(l) > b.length) return null; out.push({ f, w, v: b.subarray(p, p + Number(l)) }); p += Number(l); }
+      else if (w === 1 || w === 5) { const n = w === 1 ? 8 : 4; if (p + n > b.length) return null; out.push({ f, w, v: b.subarray(p, p + n) }); p += n; }
+      else return null;
+    }
+  } catch { return null; }
+  return out.length ? out : null;
+}
+
+/** The structure of one message without any content: field numbers, small numbers, lengths of bytes, mime types. Example: {2:3,11:{3:[{1:{4:"image/jpeg",7:b30}}]}} */
+export function skeleton(buf, depth = 0) {
+  const fields = strictParse(buf);
+  if (!fields) return `b${buf.length}`;
+  const seen = new Map(), more = new Map();
+  const parts = fields.filter((x) => { const n = (seen.get(x.f) ?? 0) + 1; seen.set(x.f, n); if (n > 2) { more.set(x.f, (more.get(x.f) ?? 0) + 1); return false; } return true; }).map((x) => {
+    if (x.w === 0) return `${x.f}:${x.v < 100000n ? x.v : 'n'}`;
+    if (x.w !== 2) return `${x.f}:fixed${x.v.length * 8}`;
+    const asText = x.v.toString('utf8');
+    if (/^[a-z]+\/[a-z0-9.+-]+$/.test(asText)) return `${x.f}:"${asText}"`;
+    if (depth < 6 && x.v.length > 1) { const sub = strictParse(x.v); if (sub && !/^[\x20-\x7e]+$/.test(asText)) return `${x.f}:${skeleton(x.v, depth + 1)}`; }
+    return `${x.f}:b${x.v.length}`;
+  });
+  for (const [f, n] of more) parts.push(`${f}:...+${n}`); // the same field again and again (an album): only the first two are shown
+  return `{${parts.join(',')}}`;
+}
+
+/**
+ * The structure of one picture message of each kind in the backup: what this program wrote (ours) next to what Signal wrote itself
+ * (in chats this run did not touch), by direction and by whether the file is in the backup. Only numbers and lengths, no content.
+ */
+export function mediaShapes(frames, touchedIds) {
+  const mine = new Set([...touchedIds].map(Number)), want = new Map();
+  for (const raw of frames.slice(1)) {
+    const top = parse(raw)[0];
+    if (top.f !== 4) continue;
+    const item = parse(top.v), std = get(item, 11);
+    if (!std) continue;
+    const atts = parse(std).filter((x) => x.f === 3);
+    if (!atts.length) continue;
+    const pointer = get(parse(atts[0].v), 1), locator = pointer ? get(parse(pointer), 13) : null;
+    const hasFile = locator ? !!get(parse(locator), 9) : false;
+    const dir = get(item, 8) !== undefined ? 'incoming' : get(item, 9) !== undefined ? 'outgoing' : 'other';
+    const who = mine.has(Number(get(item, 1))) ? 'ours' : 'Signal own';
+    const label = `${who}, ${dir}, ${hasFile ? 'file in backup' : 'no file in backup'}, ${atts.length > 1 ? 'several attachments' : 'one attachment'}`;
+    if (!want.has(label)) want.set(label, skeleton(top.v));
+  }
+  const rank = (l) => (l.startsWith('ours') ? 0 : 2) + (l.includes(', file in backup') ? 0 : 1);
+  return [...want].sort((a, b) => rank(a[0]) - rank(b[0])).map(([label, shape]) => `${label}: ${shape}`);
+}
+
+/**
+ * Picture messages in a row that look like one picture twice: same sender, close in time, same pixel size and nearly the same file size.
+ * Numbers only. gapUnder* count the pairs by the distance in time.
+ */
+export function twinMedia(frames, chatId) {
+  const list = [];
+  for (const raw of frames.slice(1)) {
+    const top = parse(raw)[0];
+    if (top.f !== 4) continue;
+    const item = parse(top.v);
+    if (Number(get(item, 1)) !== Number(chatId)) continue;
+    const std = get(item, 11);
+    if (!std) continue;
+    const att = parse(std).find((x) => x.f === 3);
+    if (!att) continue;
+    const pointer = get(parse(att.v), 1);
+    if (!pointer) continue;
+    const ptr = parse(pointer), locator = get(ptr, 13), loc = locator ? parse(locator) : [];
+    list.push({ author: Number(get(item, 2)), t: Number(get(item, 3)), w: Number(get(ptr, 8) ?? 0), h: Number(get(ptr, 9) ?? 0), size: Number(get(loc, 3) ?? 0), hash: get(loc, 10)?.toString('hex'), out: get(item, 9) !== undefined });
+  }
+  list.sort((a, b) => a.t - b.t);
+  const r = { ofMedia: list.length, twinPairs: 0, sameFile: 0, outgoing: 0, gapUnder1s: 0, gapUnder10s: 0, gapUnder120s: 0 };
+  for (let i = 1; i < list.length; i++) {
+    const a = list[i - 1], b = list[i], gap = b.t - a.t;
+    if (a.author !== b.author || gap > 120000 || !a.w || a.w !== b.w || a.h !== b.h || !a.size || Math.abs(a.size - b.size) > a.size * 0.02) continue;
+    r.twinPairs++;
+    if (a.hash && a.hash === b.hash) r.sameFile++;
+    if (b.out) r.outgoing++;
+    if (gap < 1000) r.gapUnder1s++; else if (gap < 10000) r.gapUnder10s++; else r.gapUnder120s++;
+  }
+  return r;
+}
+
+/**
+ * The list of media files (`files`) against what the messages point to, numbers only: entries, how many are different, how many files the
+ * messages point to (a message of any chat), entries that no message points to, files a message needs that are not in the list.
+ */
+export function indexInfo(frames, idx) {
+  const entries = [];
+  for (let p = 0; p + 67 <= idx.length; p += 67) entries.push(idx.subarray(p + 3, p + 67).toString('ascii'));
+  const listed = new Set(entries), used = new Map();
+  for (const raw of frames.slice(1)) {
+    const top = parse(raw)[0];
+    if (top.f !== 4) continue;
+    const std = get(parse(top.v), 11);
+    if (!std) continue;
+    for (const a of parse(std).filter((x) => x.f === 3)) {
+      const pointer = get(parse(a.v), 1), locator = pointer ? get(parse(pointer), 13) : null;
+      if (!locator) continue;
+      const loc = parse(locator), hash = get(loc, 10), key = get(loc, 9);
+      if (!hash || !key) continue;
+      const name = crypto.createHash('sha256').update(Buffer.concat([hash, key])).digest('hex');
+      used.set(name, (used.get(name) ?? 0) + 1);
+    }
+  }
+  return {
+    entries: entries.length, different: listed.size, filesUsed: used.size,
+    usedMoreThanOnce: [...used.values()].filter((n) => n > 1).length,
+    listedButUnused: [...listed].filter((n) => !used.has(n)).length,
+    usedButNotListed: [...used.keys()].filter((n) => !listed.has(n)).length,
+  };
 }

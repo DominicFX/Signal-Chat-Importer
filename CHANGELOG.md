@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.12.0
+
+- **Telegram: replies become real Signal replies.** The Telegram export names the message that a reply answers (the link in the reply box; the layout was checked against the Telegram Desktop 7.5.3 source: `In reply to <a href="#go_to_message<id>">this message</a>`, with the file name in front of it when the message is on another page, and plain text for a reply to a message in another chat, which stays a `↩` line). When that message is part of the same import (or already in the chat), the reply is written with a quote, as in Signal itself: sent time and author of the answered message, its text (or its file type and name if it was a photo or file), and the reply's own text without the `↩ ...` line. If the answered message is not there, the line stays as before. Signal's validator accepts the result, and the quote layout follows the one in the Signal for iPhone source. Messages imported with the `↩` line earlier are recognised as the same messages (no duplicates); with "Update already imported chats" on they become real replies.
+- **Animations are flagged as GIFs.** A Telegram animation (a GIF stored as a looping video) now gets Signal's GIF flag, so it plays in a loop like Signal's own. Read from the Telegram Desktop 7.5.3 source (supplied by the user): an animation has either a preview link (`animated_wrap`) or, when its preview was not exported, is a plain video titled "Animation"; both are recognised. For WhatsApp the file name `...-GIF-...` is taken as the sign; that wording is a guess, not seen in a real export.
+- **Not built, on purpose:** real group events ("X was added") for WhatsApp. They need the Signal account IDs of the members (the format has no field for a name or number), which a WhatsApp export does not have; the group lines are skipped as before, not written as text. Group created / group photo changed alone would duplicate what Signal already shows for an existing group.
+
+## 0.11.9
+
+- **A call that a Focus mode silenced now gets Signal's own state.** The Signal for iPhone source (supplied by the user) has a call state `MISSED_NOTIFICATION_PROFILE` ("missed because of Do Not Disturb"); WhatsApp's "Stummgeschalteter Videoanruf. Fokusstatus" was written as a plain missed call until now. It is used for incoming calls only (for an outgoing call iOS has no such state and treats it as missed anyway). With "Update already imported chats" switched on, calls imported earlier as plain "missed" are corrected and keep their call id.
+- Checked against the same source and found to match already (no change needed): the fields of the chat and contact frames we create, the delivery status of outgoing messages, how attachments are restored (one reference per attachment, the media overview lists only these), the order of items within a chat, and the limits for long texts (iOS keeps text beyond 2 KiB and cuts it only far above that).
+
+## 0.11.8
+
+- **Voice messages now also carry their loudness curve.** The source of Signal for iPhone 8.40 (supplied by the user) documents the field: `FilePointer.audioWaveform` (14) is one byte per bar, at most 100 bars, 0 = silence, 255 = loudest; and iOS reads it, together with `audioDurationSeconds` (15), when a backup is restored. It does not work the curve out for an imported file, so the bar stayed flat. The curve is now made while the voice message is converted: in the browser from the audio the browser's own decoder produces, in the desktop/CLI version from a second ffmpeg run. Method as in Signal's app (equal parts, mean of the squared samples, decibels, everything below -60 dB is silence); written independently, no code taken over. A voice message that stays Ogg/Opus (no conversion possible) gets the length but no curve.
+- **Browser version: decrypting with CBC checks the whole padding now.** The browser's crypto stand-in looked only at the last padding byte (1 to 16); Node, and so the desktop version, checks that all padding bytes agree. With a wrong key the browser version therefore accepted garbage about 1 time in 16 instead of 1 in 250. Backup files stay protected by their HMAC, so no data was ever read wrongly, but the checks are now the same. This also fixes a test that failed by chance about once in 250 runs (it expected an error that the random garbage sometimes does not cause, also in Node): it now compares the stand-in with Node over 60 wrong keys.
+- Confirmed from the same source: the length must be greater than 0 and at most a day, otherwise iOS ignores both fields (ours always is). Not yet seen on a real iPhone: please test with a fresh import.
+
+## 0.11.7
+
+- **Voice messages now carry their length.** Signal showed `0:00` and a flat bar for an imported voice message until it was played, because the file pointer had no length. The length (seconds, from the Ogg/Opus file before the conversion) is now written into the pointer (field 15, a 32-bit float; libsignal's validator takes it as the known field `audio_duration_seconds`). Works in the browser version and in the desktop/CLI version. Not verified in Signal for iOS itself: please test with a fresh import.
+- **Not done: the waveform.** The pointer has a field for it (14, bytes), but its exact format is not known and was not guessed; Signal draws it itself when the voice message is first played.
+
+## 0.11.6
+
+- **Debug report: the picture-message structures of our own chat were missing.** A real report (0.11.5) showed only Signal's own messages: ten different labels (one per number of attachments) filled the list before our chat came. Now the labels are by owner, direction, file in backup and one/several attachments, ours come first, and an album is cut after two attachments (`3:...+4`).
+- **Debug report: `list of media files`**: the entries of the `files` list against what the messages point to (entries, different ones, files used, used more than once, listed but unused, used but not listed). Numbers only.
+- Finding from the real report of 0.11.5: the written file holds every picture once (1185 picture messages, 1184 different files, no message with several files, 39 neighbouring pictures of the same size and none of them the same file), so the pictures that Signal shows twice are not twice in the file.
+
+## 0.11.5
+
+- **Browser version: an old copy of the worker file can no longer run.** A real report from a page labelled 0.11.4 lacked the lines that 0.11.3 and 0.11.4 added to the report of the written file, so the page (`ui.js`) was new while the worker (`worker.js`, the engine) was an older copy. Page and worker are separate files and had no check against each other. Now the worker file is loaded with the version in its address (`worker.js?v=0.11.5`), the worker says its version when it starts, and the page compares it with its own. On a mismatch the page loads the worker again once with a time added to the address (so nothing can come from the browser's memory) and logs it. The report says `Worker (the engine): version …` in its head and `worker: version …` in the log, with `NOT the same as the page!` if they ever differ.
+
+## 0.11.4
+
+- **Debug report: why pictures could show twice in Signal.** Two new lines per chat of the written file, numbers only: `twin media` (pictures in a row of the same sender that look like one picture twice: same pixel size, nearly the same file size, how far apart in time, and whether the file is the same) and `structure of a picture message` (the field numbers of one picture message of ours next to one that Signal wrote itself, by direction and by whether the file is in the backup: lengths and mime types only, no names, no times, no content). The files of a real run show no picture twice, yet Signal shows many twice, so the structure is compared with Signal's own.
+
+## 0.11.3
+
+- **Debug report: checks of the written file against duplicates** (counts only): messages that share sender and sent time, messages with more than one file, media messages against different files, files that several messages point to. They tell a photo that is twice in the file from one that only Signal shows twice. In the last real report (0.11.0) the finished file held 1297 media messages but 1296 different files and only one file used twice, so the doubled photos reported from Signal are not in the file; the cause is not found yet.
+
+## 0.11.2
+
+- **Fix: converted voice messages had no duration and stopped when played.** A real file from an iPhone (Safari) showed it: Safari hands over the AAC settings as a whole `esds` descriptor (39 bytes), Chrome as the two bytes of the AudioSpecificConfig. The program wrapped the Safari form as if it were the two bytes, so no player could read the file ("audio object type 0"). The right two bytes are now taken out of either form. A repaired copy of the real file (same frames, correct settings) decodes in ffmpeg: AAC, 48 kHz, mono, 108 s.
+
+## 0.11.1
+
+- **"Bild weggelassen" at the end of a caption line.** A real report still showed 58 texts that stood next to a picture the other export had, with a different text. A look at real exports with media showed why: there the caption stands *before* the file on the same line ("Caption <Anhang: ...>"), so without media it should be "Caption Bild weggelassen" - one line, not two. The placeholder at the end of a line is now cut off as well, and the caption is not added again when the chat already has the picture with that caption. Still a guess about the wording of an export without media.
+- Debug report: per export the number of captions that were cut and of texts that still contain a placeholder word (counts only).
+- Confirmed by a real report on an iPhone (Safari): all 103 voice messages were converted to AAC by the browser.
+
+## 0.11.0
+
+- **Voice messages are converted in the browser.** WhatsApp and Telegram voice messages are Ogg/Opus, which Signal on iPhone cannot play. The browser version now reads the Ogg file itself, decodes it with the browser's own Opus decoder, encodes AAC with the browser's AAC encoder and packs the result into an `.m4a`, like the desktop version does with ffmpeg. Nothing is downloaded and no codec is added to the program. Where the browser has no AAC encoder (for example Firefox) the voice messages stay as they were, and the result says how many. Not yet verified with a real phone: the AAC encoder of the browser could not be tested here, only the reading, the packing (checked with ffmpeg) and the flow.
+- **"Verpasster Videoanruf. Zum Zurückrufen tippen"** (and "Abgelehnter ...", in English "Missed video call. Tap to call back") is now a missed call, no longer a text from the other person.
+- **"Bild weggelassen" is no longer a text.** In an export without media a picture with a caption is the line "Bild weggelassen" plus the caption; only the caption is kept. If the chat already has that picture with the same caption (from the export with media), the caption is not added a second time. More kinds are recognised (Foto, Videonachricht, Sprachnachricht, Kontakt, Standort, Datei, ...). Unverified guess: that this is the shape WhatsApp writes; no real export with a caption was at hand.
+
 ## 0.10.1
 
 - **A chat's messages are written in time order.** When a chat is built from two exports (or older messages are added to a chat that has newer ones), the older messages used to sit behind the newer ones in the backup file. A real report showed everything up to December inside the file, yet Signal showed the chat only up to the end of September, which is exactly where the second export's messages, written last, ended. Whether Signal really depends on the order is not confirmed; Signal's own backups list a chat oldest first, so the result now does too. Only chats that were written to are re-ordered; nothing else moves.

@@ -43,14 +43,47 @@ test('messages, multi-line, attachments, deleted, calls', () => {
   ]);
 });
 
-test('a call silenced by a Focus mode is a missed call, not a text from the partner', () => {
+test('a call silenced by a Focus mode is its own state (missed because of the notification profile), not a text from the partner', () => {
   const r = parseChat([
     `[25.10.26, 01:00:00] Anna: ${LRM}Stummgeschalteter Videoanruf. ${LRM}Fokusstatus`,
     `[25.10.26, 01:01:00] Anna: Stummgeschalteter Sprachanruf. Fokusstatus`,
     `[25.10.26, 01:02:00] Me: Hallo`,
   ].join('\n'), { me: 'Me' });
-  assert.deepEqual(r.messages.map((m) => [m.kind, m.video, m.outgoing, m.callState]), [['call', true, false, 'MISSED'], ['call', false, false, 'MISSED'], ['text', undefined, true, undefined]]);
+  assert.deepEqual(r.messages.map((m) => [m.kind, m.video, m.outgoing, m.callState]), [['call', true, false, 'MISSED_NOTIFICATION_PROFILE'], ['call', false, false, 'MISSED_NOTIFICATION_PROFILE'], ['text', undefined, true, undefined]]);
   assert.deepEqual(r.warnings.filter((w) => /Unknown call/.test(w)), []);
+  // the state exists for incoming calls only; an outgoing call that was silenced is a plain missed call
+  assert.equal(classifyCall('Fokusstatus', false).state, 'MISSED');
+  assert.equal(classifyCall('Fokusstatus', true).state, 'MISSED_NOTIFICATION_PROFILE');
+  assert.equal(classifyCall('Do Not Disturb', true, LOCALES.en).state, 'MISSED_NOTIFICATION_PROFILE');
+  assert.equal(classifyCall('Zum Zurückrufen tippen', true).state, 'MISSED');
+});
+
+test('a missed call line with "Zum Zurückrufen tippen" is a missed call, not a text from the partner', () => {
+  const r = parseChat([
+    `[25.10.26, 01:00:00] Anna: ${LRM}Verpasster Videoanruf. ${LRM}Zum Zurückrufen tippen`,
+    `[25.10.26, 01:01:00] Anna: Verpasster Sprachanruf. Zum Zurückrufen tippen`,
+    `[25.10.26, 01:02:00] Me: Abgelehnter Sprachanruf.`,
+    `[25.10.26, 01:03:00] Me: Hallo`,
+  ].join('\n'), { me: 'Me' });
+  assert.deepEqual(r.messages.map((m) => [m.kind, m.video, m.callState]), [['call', true, 'MISSED'], ['call', false, 'MISSED'], ['call', false, 'NOT_ACCEPTED'], ['text', undefined, undefined]]);
+  assert.deepEqual(r.warnings.filter((w) => /Unknown call/.test(w)), []);
+});
+
+test('in an export without media the line "Bild weggelassen" is not text, a caption stays', () => {
+  const r = parseChat([
+    '[25.10.26, 01:00:00] Anna: Bild weggelassen',
+    '[25.10.26, 01:01:00] Anna: Bild weggelassen',
+    'Schau mal, das Foto',
+    '[25.10.26, 01:02:00] Anna: Ein Satz',
+    'Video weggelassen',
+    '[25.10.26, 01:03:00] Me: Das hab ich weggelassen',
+    `[25.10.26, 01:04:00] Me: Und das Foto ${LRM}Bild weggelassen`,
+    '[25.10.26, 01:05:00] Me: Das Bild weggelassen? Nein',
+  ].join('\n'), { me: 'Me' });
+  assert.deepEqual(r.messages.map((m) => [m.kind, m.text, !!m.captionOfOmitted]), [
+    ['empty', 'Bild weggelassen', false], ['text', 'Schau mal, das Foto', true], ['text', 'Ein Satz', true], ['text', 'Das hab ich weggelassen', false],
+    ['text', 'Und das Foto', true], ['text', 'Das Bild weggelassen? Nein', false],
+  ]);
 });
 
 test('timestamps are unique and ascending', () => {

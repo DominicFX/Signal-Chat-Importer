@@ -336,6 +336,8 @@ test('debug page: /importer/debug/ shows a report with the steps, an error with 
     let report = await page.inputValue('#dbgText');
     assert.match(report, new RegExp(`Signal Chat Importer v${version.replace(/\./g, '\\.')} - debug report`));
     assert.match(report, /Browser: .*Chrom/); assert.match(report, /page loaded \(debug page\)/);
+    assert.match(report, new RegExp(`Worker \\(the engine\\): version ${version.replace(/\./g, '\\.')}\\n`), 'the report names the version of the worker');
+    assert.match(report, new RegExp(`worker: version ${version.replace(/\./g, '\\.')}\\n`), 'and the log says it too');
 
     // a wrong key: the error is in the report, with its stack
     let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#bBrowse')]); await fc.setFiles(input);
@@ -450,7 +452,7 @@ test('browser version: without OPFS sync handles the import still works, in memo
   try {
     const page = await (await browser.newContext({ acceptDownloads: true, locale: 'en-US' })).newPage();
     // the worker starts without sync access handles, as in a browser that lacks them
-    await page.route('**/worker.js', async (route) => {
+    await page.route('**/worker.js*', async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, body: 'delete globalThis.FileSystemFileHandle?.prototype.createSyncAccessHandle;\n' + await res.text() });
     });
@@ -788,4 +790,33 @@ test('debug page: the report carries counts, line shapes and step times (no name
     assert.match(lines, /job 1\/1: \d+ frames built/, 'the normal log is still there');
     assert.ok(!/debug: /.test(lines), 'but none of the detail');
   } finally { await browser.close(); srv.close(); }
+});
+
+test('browser version: an old copy of the worker file from the browser\'s memory is noticed and replaced', { skip: !playwright && 'Playwright is not installed', timeout: 120_000 }, async () => {
+  const tmp = mkTmp('sci-web-stale-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await (await browser.newContext({ locale: 'en-US' })).newPage();
+    const asked = [];
+    // the first request for the worker gets an old worker that does not say its version (like an older file kept by the browser)
+    await page.route('**/importer/worker.js*', (route) => {
+      asked.push(route.request().url());
+      if (asked.length === 1) return route.fulfill({ status: 200, contentType: 'text/javascript', body: "self.postMessage({ event: 'ready' });" });
+      return route.continue();
+    });
+    await page.goto(`${srv.url}/importer/debug/`); await page.waitForSelector('#langFlag svg');
+    await page.waitForFunction(() => /worker: version/.test(document.getElementById('dbgText').value), null, { timeout: 30_000 });
+    const report = await page.inputValue('#dbgText');
+    assert.equal(asked.length, 2, 'the worker was fetched again');
+    assert.match(asked[0], new RegExp(`worker\\.js\\?v=${version.replace(/\./g, '\\.')}$`), 'the version is part of the address');
+    assert.match(asked[1], /&t=\d+$/, 'the second request cannot come from the memory');
+    assert.match(report, /WORKER: it is version unknown .* the browser used an old copy/);
+    assert.match(report, new RegExp(`worker: version ${version.replace(/\./g, '\\.')} \\(after an old copy was replaced\\)`));
+    assert.match(report, new RegExp(`Worker \\(the engine\\): version ${version.replace(/\./g, '\\.')}\\n`));
+    assert.ok(!/NOT the same/.test(report));
+  } finally { await browser.close(); await srv.close(); }
 });

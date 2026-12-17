@@ -15,6 +15,8 @@ import { spawnSync } from 'node:child_process';
 import { openExport } from './zipfs.js';
 import { createRequire } from 'node:module';
 import { enc, cat } from './protobuf.js';
+import { oggOpusSeconds } from './ogg.js';
+import { waveformFromPcm16, withWaveform } from './waveform.js';
 import { contactBody, isVcardFile } from './bodies.js';
 import { parseVcard } from './vcard.js';
 import { textBody } from './format.js';
@@ -167,7 +169,10 @@ export function transcodeToM4a(plain, { scratchDir = null } = {}) {
     fs.writeFileSync(files[0], plain, { mode: 0o600 });
     const env = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) };
     const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-i', files[0], '-vn', '-c:a', 'aac', '-b:a', '48k', '-ac', '1', '-f', 'ipod', files[1]], { env, stdio: ['ignore', 'ignore', 'ignore'] });
-    return r.status === 0 ? fs.readFileSync(files[1]) : null;
+    if (r.status !== 0) return null;
+    // Second run: the same audio as plain 16-bit samples for the loudness curve (a failure here only costs the curve)
+    const pcm = spawnSync(ff, ['-v', 'error', '-i', files[0], '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], { env, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 200 * 1048576 });
+    return withWaveform(fs.readFileSync(files[1]), pcm.status === 0 && pcm.stdout?.length ? waveformFromPcm16(pcm.stdout, 1) : null);
   } finally { for (const f of files) shred(f); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -211,7 +216,7 @@ function fileInfoOf(fsx, m) {
   return file ? { name: m.file, size: fsx.sizeOf?.(file) ?? 0 } : null;
 }
 
-export function createAttachmentFactory(exportDir, { stickers = 'sticker', convertVoice = true, scratchDir = null, stash = null, stashStream = null, streamFrom = STREAM_FROM, log = null } = {}) {
+export function createAttachmentFactory(exportDir, { voiceCache = null, stickers = 'sticker', convertVoice = true, scratchDir = null, stash = null, stashStream = null, streamFrom = STREAM_FROM, log = null } = {}) {
   const fsx = openExport(exportDir);
   // Progress for the debug report: counts and sizes only (never a name). If the browser ends the page for lack of memory, the last line
   // says how far it got and how big the file was that it was reading.
@@ -232,7 +237,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
     if (size >= 16 * 1048576) say(`media: about to read file no. ${seen.n + 1}, ${mb(size)} (${seen.n} done, ${mb(seen.bytes)} so far${stashStream && size >= streamFrom ? ', in pieces' : ''})`);
     // A big file is encrypted piece by piece and written out at once (browser version): it is never in memory as a whole.
     const sink = size >= streamFrom && stashStream && typeof fsx.stream === 'function' && !isVcardFile(m.file) ? stashStream() : null;
-    let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length;
+    let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length, seconds = null, bars = null;
     if (sink) {
       const e = beginEncrypt(size, sink), head = []; let headLen = 0;
       try {
@@ -253,11 +258,14 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       }
       info = sniff(fileName, plain);
       voice = (m.voice ?? /-AUDIO-/.test(m.file)) && info.type.startsWith('audio/');
-      if (voice && convertVoice && info.type === 'audio/ogg') {
+      if (voice && info.type === 'audio/ogg') seconds = oggOpusSeconds(plain); // Signal shows the length of a voice message from this, before it is played
+      if (voice && info.type === 'audio/ogg' && voiceCache?.has(m.file)) { // converted beforehand (browser version)
+        plain = voiceCache.get(m.file); bars = plain.waveform ?? null; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' };
+      } else if (voice && convertVoice && info.type === 'audio/ogg' && !voiceCache) {
         const m4a = transcodeToM4a(plain, { scratchDir });
-        if (m4a) { plain = m4a; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
+        if (m4a) { plain = m4a; bars = m4a.waveform ?? null; fileName = fileName.replace(/\.[^.]+$/, '') + '.m4a'; info = { type: 'audio/aac' }; }
         else if (!warnedVoice) { warnedVoice = true; warnings.push('Voice messages could not be converted to AAC (ffmpeg missing) - they stay Ogg/Opus and may not play on iOS.'); }
-      } else if (voice && !convertVoice && info.type === 'audio/ogg' && !warnedVoice) {
+      } else if (voice && info.type === 'audio/ogg' && !voiceCache && !convertVoice && !warnedVoice) {
         warnedVoice = true; warnings.push('Voice messages are not converted to AAC - they stay Ogg/Opus and may not play on iOS.');
       }
       const made = encryptBlob(plain);
@@ -266,6 +274,8 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
     }
     seen.n++; seen.bytes += length; seen.max = Math.max(seen.max, length);
     if (seen.n % 25 === 0 || seen.bytes - seen.loggedAt >= 50 * 1048576) { seen.loggedAt = seen.bytes; say(`media: ${seen.n} files done, ${mb(seen.bytes)} read, largest ${mb(seen.max)}`); }
+    // An animation (a GIF sent as a looping video) is flagged so that Signal plays it in a loop without sound, like its own GIFs
+    const gif = !voice && (m.gif ?? /-GIF-/.test(m.file)) && info.type.startsWith('video/');
     const locator = cat(
       enc.bytes(1, crypto.randomBytes(64)),
       enc.uint(3, length, true),
@@ -277,6 +287,8 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
       enc.str(7, fileName),
       enc.uint(8, info.w), enc.uint(9, info.h),
       enc.msg(13, [locator]),
+      voice ? enc.bytes(14, bars) : null, // the loudness curve: up to 100 bytes, 0 = silence, 255 = loudest
+      voice ? enc.float32(15, seconds) : null, // the length in seconds (a 32-bit float)
     );
     const isSticker = stickers === 'sticker' && (m.sticker ?? /-STICKER-/.test(m.file)) && /^image\/(webp|png)$/.test(info.type);
     if (isSticker) {
@@ -285,7 +297,7 @@ export function createAttachmentFactory(exportDir, { stickers = 'sticker', conve
     }
     const attachment = cat(
       enc.msg(1, [pointer]),
-      voice ? enc.uint(2, 1) : null, // 1 = Sprachnachricht
+      voice ? enc.uint(2, 1) : gif ? enc.uint(2, 3) : null, // 1 = Sprachnachricht, 3 = GIF (plays in a loop)
       enc.bool(3, true),
       enc.bytes(4, crypto.randomBytes(16)),
     );

@@ -42,8 +42,16 @@ test('web shim crypto: AES-256-CBC with padding, both directions, equals Node', 
   }
   // a wrong key or a damaged padding must fail, not return garbage silently
   const key = rnd(32), iv = rnd(16); const c = nodeCrypto.createCipheriv('aes-256-cbc', key, iv); const ct = Buffer.concat([c.update(rnd(100)), c.final()]);
-  const bad = wc.createDecipheriv('aes-256-cbc', rnd(32), iv);
-  assert.throws(() => { bad.update(ct); bad.final(); });
+  // A wrong key decrypts to garbage whose padding is valid by chance in about 1 of 250 cases, and Node does not throw then either.
+  // So the shim must do exactly what Node does with the same wrong key (throw or return the same bytes), and fail in nearly all cases.
+  let thrown = 0;
+  for (let i = 0; i < 60; i++) {
+    const wrong = rnd(32), run = (lib) => { try { const d = lib.createDecipheriv('aes-256-cbc', wrong, iv); return Buffer.concat([d.update(ct), d.final()]).toString('hex'); } catch { return 'throws'; } };
+    const [shim, node] = [run(wc), run(nodeCrypto)];
+    assert.equal(shim, node, 'same outcome as Node');
+    if (shim === 'throws') thrown++;
+  }
+  assert.ok(thrown >= 50, `a wrong key failed ${thrown} of 60 times`);
 });
 
 test('web shim crypto: AES-256-CTR equals Node, including the counter carrying over', () => {

@@ -15,14 +15,18 @@ const HEADER = /^\[(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4}), (\d{1,2}):(\d{2})(?::(\d
 
 // What an export "without media" writes instead of a file ("image omitted", "Bild weggelassen", "<Medien ausgeschlossen>").
 // These strings are from memory and **not verified** against real exports; the line is only skipped when it is nothing but this phrase.
-const OMITTED_MEDIA = /^<?(?:bild|video|audio|sticker|gif|dokument|kontaktkarte|medien|image|document|contact card|media)\s+(?:weggelassen|ausgeschlossen|omitted)>?$/i;
+const OMITTED_WORDS = '(?:bild|foto|video|videonachricht|audio|sprachnachricht|sticker|gif|animiertes gif|dokument|datei|kontaktkarte|kontakt|standort|medien|image|photo|document|contact card|media|voice message|location)\\s+(?:weggelassen|ausgeschlossen|omitted)>?';
+const OMITTED_MEDIA = new RegExp(`^<?${OMITTED_WORDS}$`, 'i');
+// In an export with media the caption stands before the file on the same line ("Caption <Anhang: ...>"), so without media it is "Caption Bild weggelassen".
+const OMITTED_TAIL = new RegExp(`(?:^|\\s)<?${OMITTED_WORDS}\\s*$`, 'i');
 
 export const LOCALES = {
   de: {
     verified: true,
     attachment: /<Anhang: ([^>]+)>/,
     // "Stummgeschalteter Videoanruf. Fokusstatus": a call that a Focus mode silenced (the wording is from one report, other Focus texts may exist)
-    call: /^(?:Stummgeschaltete[rn]?\s+)?(Sprachanruf|Videoanruf)\.\s*(.*)$/,
+    // "Verpasster Videoanruf. Zum Zurückrufen tippen" (a missed call) and "Abgelehnter ..." are calls too; the first word says what became of it
+    call: /^(?:(?:Stummgeschaltete|Verpasste|Abgelehnte)[rn]?\s+)?(Sprachanruf|Videoanruf)\.\s*(.*)$/,
     video: 'Videoanruf',
     deletedSelf: /^Du hast diese Nachricht gelöscht\.?$/,
     deletedOther: /^Diese Nachricht wurde gelöscht\.?$/,
@@ -34,13 +38,14 @@ export const LOCALES = {
     poll: { header: /^ABSTIMMUNG:\s*$/, option: /^OPTION: (.*) \((\d+)\s+Stimmen?\)\s*$/ },
     // "Beendet" = a call that was connected and then ended (an assumption: the export names no duration).
     accepted: /entgegengenommen|angenommen|beendet|dauer|\d+:\d{2}|\bstd\b|\bmin\b|\bsek\b/, // "1 Std.", "5 Min.", "30 Sek.": a call with a duration was connected
-    missed: /keine antwort|verpasst|nicht beantwortet|fokus/,
+    missed: /keine antwort|verpasst|nicht beantwortet|fokus|zurückrufen/,
+    focus: /fokus/, // silenced by a Focus mode ("Stummgeschalteter Videoanruf. Fokusstatus")
     rejected: /abgelehnt|besetzt|nicht erreichbar|fehlgeschlagen/,
   },
   en: {
     verified: false,
     attachment: /<attached: ([^>]+)>/,
-    call: /^(Voice call|Video call)\.\s*(.*)$/i,
+    call: /^(?:(?:Missed|Declined)\s+)?(Voice call|Video call)\.\s*(.*)$/i,
     video: 'video call',
     deletedSelf: /^You deleted this message\.?$/,
     deletedOther: /^This message was deleted\.?$/,
@@ -49,7 +54,8 @@ export const LOCALES = {
     encryptionNotice: /end-to-end encrypted/i,
     poll: { header: /^POLL:\s*$/, option: /^OPTION: (.*) \((\d+)\s+votes?\)\s*$/ },
     accepted: /answered|duration|\d+:\d{2}|\bhrs?\b|\bhours?\b|\bmin\b|\bsec\b/,
-    missed: /no answer|missed|unanswered/,
+    missed: /no answer|missed|unanswered|call back/,
+    focus: /focus|do not disturb/,
     rejected: /declined|busy|unavailable|failed/,
   },
 };
@@ -93,13 +99,15 @@ export function zonedCandidates(y, mo, d, h, mi, s, tz) {
 
 /**
  * Map the call status text to Signal's model.
- * @returns {{ state: 'ACCEPTED'|'NOT_ACCEPTED'|'MISSED', known: boolean }}
+ * @returns {{ state: 'ACCEPTED'|'NOT_ACCEPTED'|'MISSED'|'MISSED_NOTIFICATION_PROFILE', known: boolean }}
  */
 export function classifyCall(statusText, incoming, locale = LOCALES.de) {
   const t = statusText.toLowerCase();
   if (locale.accepted.test(t)) return { state: 'ACCEPTED', known: true };
   // Signal stores an unanswered call as MISSED in both directions (seen in a real Signal backup; it even
   // turned an imported outgoing NOT_ACCEPTED call into MISSED when restoring).
+  // A call that a Focus mode silenced gets Signal's own state for that (iOS shows "missed because of Do Not Disturb"); it only exists for incoming calls.
+  if (incoming && locale.focus?.test(t)) return { state: 'MISSED_NOTIFICATION_PROFILE', known: true };
   if (locale.missed.test(t)) return { state: 'MISSED', known: true };
   if (locale.rejected.test(t)) return { state: 'NOT_ACCEPTED', known: true };
   return { state: 'MISSED', known: false };
@@ -182,6 +190,15 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     const msg = { ts, sender, kind: 'text', text: content, ...(wasEdited ? { edited: true } : {}) };
     if (content.trim() === '') { msg.kind = 'empty'; warnings.push(`Skipped an empty message from "${sender}" (content not included in the export?).`); }
     else if (OMITTED_MEDIA.test(content.trim())) { msg.kind = 'empty'; omittedMedia++; } // an export "without media" names the file kind instead of attaching it
+    else if (content.includes('\n')) {
+      // A picture with a caption in an export without media: the line "Bild weggelassen" and the caption. Only the caption is text.
+      const lines2 = content.split('\n'), kept = lines2.filter((l) => !OMITTED_MEDIA.test(l.trim()));
+      if (kept.length && kept.length < lines2.length) { content = kept.join('\n').replace(/^\n+|\n+$/g, ''); msg.text = content; msg.captionOfOmitted = true; omittedMedia++; }
+    }
+    if (!msg.captionOfOmitted && msg.kind === 'text') { // the placeholder at the end of the caption line
+      const tail = OMITTED_TAIL.exec(content);
+      if (tail && tail.index > 0) { content = content.slice(0, tail.index).trimEnd(); msg.text = content; msg.captionOfOmitted = true; omittedMedia++; }
+    }
 
     const att = L.attachment.exec(content);
     const call = L.call.exec(content.trim());
@@ -193,7 +210,9 @@ export function parseChat(text, { timeZone = 'Europe/Berlin', me = null, locale 
     } else if (call) {
       msg.kind = 'call';
       msg.video = call[1].toLowerCase().startsWith(L.video.toLowerCase());
-      msg.callStatusText = call[2].trim();
+      // the word before "Videoanruf" (Verpasster, Abgelehnter) says what became of the call; keep it in the status text
+      const lead = /^(Verpasste|Abgelehnte|Missed|Declined)/i.exec(content.trim());
+      msg.callStatusText = ((lead ? lead[1] + ' ' : '') + call[2]).trim();
     } else if (L.deletedSelf.test(content.trim()) || L.deletedOther.test(content.trim())) {
       msg.kind = 'deleted';
       msg.selfDeleted = L.deletedSelf.test(content.trim());

@@ -3,7 +3,11 @@
 // and it adds what only a page can do: choose files and folders, read dropped folders, and save the result.
 //
 // Nothing is sent over the network. The page's Content-Security-Policy forbids any connection (connect-src 'none').
-const worker = new Worker(new URL('worker.js', document.currentScript?.src || location.href)); // next to this script (the debug page lives in another folder)
+const PAGE_VERSION = typeof __SCI_VERSION__ === 'string' ? __SCI_VERSION__ : '';
+const BASE = document.currentScript?.src || location.href; // the worker lies next to this script (the debug page lives in another folder)
+// The version is in the address, so a browser that kept an older worker file does not use it; `bust` adds a time to be sure.
+const workerUrl = (bust) => new URL(`worker.js${PAGE_VERSION ? `?v=${PAGE_VERSION}` : ''}${bust ? `${PAGE_VERSION ? '&' : '?'}t=${Date.now()}` : ''}`, BASE);
+let worker, retried = false;
 const say = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail }));
 const waiting = new Map();
 let nextId = 1;
@@ -11,8 +15,20 @@ let onProgress = null;
 let onLocked = null;
 let readyResolve; const ready = new Promise((r) => { readyResolve = r; });
 
+function startWorker(bust) {
+worker = new Worker(workerUrl(bust));
 worker.onmessage = ({ data }) => {
-  if (data.event === 'ready') return readyResolve();
+  if (data.event === 'ready') {
+    globalThis.SCI_WORKER_VERSION = data.version ?? null;
+    if (PAGE_VERSION && data.version !== PAGE_VERSION && !retried) { // an old copy of the worker file came from the browser's memory: fetch it again
+      retried = true;
+      say('sci-log', { text: `WORKER: it is version ${data.version ?? 'unknown (older than 0.11.5)'} but the page is ${PAGE_VERSION}: the browser used an old copy, loading the worker again` });
+      const old = worker; startWorker(true); old.terminate(); return;
+    }
+    if (PAGE_VERSION && data.version !== PAGE_VERSION) say('sci-log', { text: `WORKER: still version ${data.version ?? 'unknown'} instead of ${PAGE_VERSION} after loading it again` });
+    else say('sci-log', { text: `worker: version ${data.version ?? 'not reported'}${retried ? ' (after an old copy was replaced)' : ''}` });
+    return readyResolve();
+  }
   if (data.event === 'progress') return onProgress?.(data.done, data.total);
   if (data.event === 'locked') return onLocked?.();
   if (data.event === 'log') return say('sci-log', { text: data.text, heap: data.heap });
@@ -25,6 +41,8 @@ worker.onerror = (e) => {
   for (const w of waiting.values()) w.reject(new Error(e.message || 'The worker stopped.')); waiting.clear();
 };
 worker.onmessageerror = () => say('sci-log', { text: 'WORKER: a message could not be read (messageerror)' });
+}
+startWorker(false);
 
 const call = async (op, args = {}) => { await ready; return new Promise((resolve, reject) => { const id = nextId++; waiting.set(id, { resolve, reject }); worker.postMessage({ id, op, ...args }); }); };
 

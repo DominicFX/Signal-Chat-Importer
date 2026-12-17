@@ -32,5 +32,6 @@ test('chat items of a chat built from two exports are written in time order, and
   assert.equal(info.count, 30);
   assert.equal(info.first, '2026-01-01'); assert.equal(info.last, '2026-05-03');
   assert.ok(log.some((l) => /written file: chat #\d+ \{"count":30,/.test(l)), 'the debug report shows what the written file holds');
+  assert.ok(log.some((l) => /written file: chat #\d+ file checks \{"sameSenderAndTime":0,"mediaMessages":0,/.test(l)), 'and whether the file holds duplicates');
   assert.ok(log.some((l) => /debug: order before sorting: chat #\d+ .*"inversions":[1-9]/.test(l)), 'and that the order had to be corrected');
 });

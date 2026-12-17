@@ -14,6 +14,12 @@ const GRID = 24; // thumbnail of GRID x GRID grey values
 const WINDOW_IMAGE_MS = 120000;
 const WINDOW_VIDEO_MS = 300000;
 
+/**
+ * The grey thumbnail from the START of a JPEG file only (a progressive file holds the whole first scan there), or null if the start
+ * does not hold it all: the caller then reads the whole file. A cut-off file never gives a wrong thumbnail, it gives null.
+ */
+export const jpegThumbFromStart = (buf) => dcThumb(buf, GRID);
+
 /** The GRID x GRID grey thumbnail (area average of the luminance) of RGBA pixels. */
 function greyGrid(rgba, w, h) {
   const sum = new Float64Array(GRID * GRID), cnt = new Uint32Array(GRID * GRID);
@@ -151,6 +157,8 @@ export function moovByRanges(size, read, limit = 64 * 1048576) {
 }
 
 const ratio = (p) => p.w / p.h;
+/** The same shape with width and height swapped (a picture that lies on its side). Only counted, never joined: the thumbnails would not match. */
+const sameShapeTurned = (a, b) => a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && Math.abs(ratio(a) * ratio(b) - 1) <= 0.03;
 const sameShape = (a, b) => a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && Math.abs(ratio(a) / ratio(b) - 1) <= 0.03;
 /** How different are two grey thumbnails: the mean of the differences and their 90th percentile. */
 function thumbDiff(a, b) {
@@ -179,7 +187,7 @@ export async function judgeTwins(a, b) {
     if (!(ia.seconds > 0 && ib.seconds > 0 && Math.abs(ia.seconds - ib.seconds) <= 0.35)) return { twins: false, why: 'length' };
     return { twins: true };
   }
-  if (!sameShape(ia, ib)) return { twins: false, why: 'shape' };
+  if (!sameShape(ia, ib)) return { twins: false, why: sameShapeTurned(ia, ib) ? 'turned' : 'shape' }; // 'turned': one is upright, the other lies on its side
   const smaller = Math.min(ia.w * ia.h, ib.w * ib.h), bigger = Math.max(ia.w * ia.h, ib.w * ib.h);
   if (bigger / smaller < 1.2 && hi / lo < 1.5) return { twins: false, why: 'size' }; // the same size: for instance sent twice
   const [ga, gb] = await Promise.all([a.thumb(), b.thumb()]);

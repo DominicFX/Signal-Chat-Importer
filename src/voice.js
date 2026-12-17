@@ -79,29 +79,43 @@ function measure(data, meter, channels) {
  * @param {(bytes: Uint8Array) => Promise<Buffer|null>} convert
  * @returns {Promise<{done: Map<string, Buffer>, failed: number}>} converted files by their name in the export
  */
-export async function convertVoices(exportDir, messages, convert, { content = null, log = null, detail = false } = {}) {
+export async function convertVoices(exportDir, messages, convert, { content = null, log = null, detail = false, concurrency = 3 } = {}) {
   const fsx = openExport(exportDir), done = new Map();
-  let failed = 0, seen = 0;
+  let failed = 0, seen = 0, finished = 0;
   resetStats();
   const t0 = now();
+  // The messages to convert, each file once. The files are read when it is their turn, not all at once.
+  const todo = [], queued = new Set();
   for (const m of messages) {
-    if (m.kind !== 'attachment' || !m.file || done.has(m.file) || !(m.voice ?? /-AUDIO-/.test(m.file))) continue;
+    if (m.kind !== 'attachment' || !m.file || queued.has(m.file) || !(m.voice ?? /-AUDIO-/.test(m.file))) continue;
     if (content && isLeftOut(content, m)) continue;
     const file = fsx.resolve(m.file);
     if (!file || (fsx.sizeOf?.(file) ?? 0) > 16 * 1048576) continue;
-    const plain = fsx.read(file);
-    if (!(plain[0] === 0x4f && plain[1] === 0x67 && plain[2] === 0x67 && plain[3] === 0x53)) continue; // not Ogg
-    seen++;
+    queued.add(m.file); todo.push({ name: m.file, file });
+  }
+  const retry = [];
+  // Several messages are converted at the same time: the codecs of the browser work outside this thread, and one message after the other
+  // leaves them idle between the messages. A message that fails while others run is tried once more, alone, before it counts as failed.
+  const one = async (it, alone) => {
+    const plain = fsx.read(it.file);
+    if (!(plain[0] === 0x4f && plain[1] === 0x67 && plain[2] === 0x67 && plain[3] === 0x53)) return; // not Ogg
+    if (!it.counted) { it.counted = true; seen++; }
     const t1 = now();
     const m4a = await convert(plain).catch(() => null);
-    voiceStats.slowestMs = Math.max(voiceStats.slowestMs, now() - t1); voiceStats.inBytes += plain.length;
-    if (m4a) { done.set(m.file, m4a); voiceStats.outBytes += m4a.length; voiceStats.n++; } else failed++;
-    if (seen % 25 === 0) log?.(`voice: ${seen} voice messages looked at, ${done.size} converted`);
-  }
+    voiceStats.slowestMs = Math.max(voiceStats.slowestMs, now() - t1);
+    if (m4a) { voiceStats.inBytes += plain.length; voiceStats.outBytes += m4a.length; voiceStats.n++; done.set(it.name, m4a); }
+    else if (alone) failed++;
+    else { retry.push(it); return; }
+    if (++finished % 25 === 0) log?.(`voice: ${finished} voice messages looked at, ${done.size} converted`);
+  };
+  let next = 0;
+  const lane = async () => { while (next < todo.length) await one(todo[next++], concurrency <= 1); };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, todo.length)) }, lane));
+  for (const it of retry) await one(it, true);
   if (seen) log?.(`voice: ${seen} voice messages looked at, ${done.size} converted, ${failed} could not be converted`);
   if (seen && detail) {
     const ms = now() - t0, v = voiceStats;
-    log?.(`debug: voice messages: ${Math.round(ms)} ms for ${v.n} (mean ${Math.round(ms / Math.max(1, seen))} ms, slowest ${Math.round(v.slowestMs)} ms); ${v.audioSeconds.toFixed(0)} s of audio, ${(v.audioSeconds * 1000 / Math.max(1, ms)).toFixed(1)}x real time; decoding ${Math.round(v.decodeMs)} ms, encoding after it ${Math.round(v.encodeMs)} ms; ${(v.inBytes / 1024).toFixed(0)} KB in, ${(v.outBytes / 1024).toFixed(0)} KB out`);
+    log?.(`debug: voice messages: ${Math.round(ms)} ms for ${v.n}, ${Math.min(concurrency, todo.length)} at a time, ${retry.length} tried again alone (mean ${Math.round(ms / Math.max(1, seen))} ms, slowest ${Math.round(v.slowestMs)} ms); ${v.audioSeconds.toFixed(0)} s of audio, ${(v.audioSeconds * 1000 / Math.max(1, ms)).toFixed(1)}x real time; decoding ${Math.round(v.decodeMs)} ms, encoding after it ${Math.round(v.encodeMs)} ms (summed over the messages); ${(v.inBytes / 1024).toFixed(0)} KB in, ${(v.outBytes / 1024).toFixed(0)} KB out`);
   }
   return { done, failed };
 }

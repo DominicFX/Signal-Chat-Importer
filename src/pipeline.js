@@ -162,7 +162,7 @@ export async function runJobs(o) {
       let voiceCache = null;
       if (!dryRun && o.voiceConverter && (job.convertVoice ?? o.convertVoice ?? true)) {
         const tVoice = clock(), mVoice = readMark();
-        const v = await convertVoices(job.exportDir, loaded.messages, o.voiceConverter, { content: job.content, log, detail: !!dbg });
+        const v = await convertVoices(job.exportDir, loaded.messages, o.voiceConverter, { content: job.content, log, detail: !!dbg, concurrency: o.voiceConcurrency ?? 3 });
         lap(`job ${results.length}: converting the voice messages`, tVoice, mVoice);
         voiceCache = v.done;
         if (v.failed) warnings.push(`${v.failed} voice message(s) could not be converted to AAC (this browser may have no AAC encoder) - they stay Ogg/Opus and may not play on iOS.`);
@@ -171,22 +171,29 @@ export async function runJobs(o) {
       // WhatsApp's HD pictures and videos are two files and two messages in the export (the normal version and the HD version): keep the bigger one.
       let twinsMerged = 0, twinsDropped = [];
       if (job.source?.id === 'whatsapp' && media.body.probe) {
-        const t0 = clock(), mTwins = readMark(), st0 = { ...media.body.probe.stats };
-        const r = await mergeTwins(loaded.messages, (m) => (isLeftOut(job.content, m) ? null : media.body.probe(m)));
-        // The result is kept on the export: a preview and the import that follows it share it, and the second search finds nothing left to join.
-        if (r.merged) { loaded.messages = r.messages; loaded.hdTwins = (loaded.hdTwins ?? 0) + r.merged; loaded.hdTwinsDropped = [...(loaded.hdTwinsDropped ?? []), ...r.dropped]; }
-        twinsMerged = loaded.hdTwins ?? 0; twinsDropped = loaded.hdTwinsDropped ?? [];
-        addLap('looking for the two versions of HD pictures', clock() - t0);
-        if (dbg) {
-          // numbers only: how many pairs were compared and not joined, and why; the closest misses of the picture content check
-          // (mean and 90th percentile of the grey differences, the sizes of both pictures, the time between them)
-          const why = Object.entries(r.rejected ?? {}).map(([k, n]) => `${k} ${n}`).join(', ') || 'none';
-          const kb = (n) => `${Math.round(n / 1024)} KB`;
-          const near = (r.near ?? []).map((d) => `${d.mean.toFixed(1)}/${d.p90} (${d.dims?.[0]}x${d.dims?.[1]} ${kb(d.bytes?.[0] ?? 0)} vs ${d.dims?.[2]}x${d.dims?.[3]} ${kb(d.bytes?.[1] ?? 0)}, ${d.gap} s apart)`).join(' ');
-          const st = media.body.probe.stats, d = (k) => st[k] - (st0[k] ?? 0);
-          log(`debug: job ${results.length}: looking for the two versions of HD pictures took ${Math.round(clock() - t0)} ms${readNote(mTwins)}, ${r.merged} joined, not joined: ${why}${near ? `; closest misses ${near}` : ''}`);
-          log(`debug: job ${results.length}: HD twin search opened ${d('images')} pictures for their shape (${Math.round(d('imageMs'))} ms), made ${d('thumbs')} thumbnails (${Math.round(d('thumbMs'))} ms), looked into ${d('videos')} videos (${Math.round(d('videoMs'))} ms: ${d('ranged')} by range, ${d('streamed')} streamed, ${(d('streamBytes') / 1048576).toFixed(0)} MB streamed)`);
+        // A preview and the import that follows it share the export (`loaded`): what the preview joined is kept on it, and if the same
+        // content filter applies the search is not done a second time.
+        const twinKey = JSON.stringify(job.content ?? null);
+        if (loaded.hdTwinsKey === twinKey) {
+          if (dbg) log(`debug: job ${results.length}: the two versions of HD pictures were looked for before (the preview), ${loaded.hdTwins ?? 0} joined, not searched again`);
+        } else {
+          const t0 = clock(), mTwins = readMark(), st0 = { ...media.body.probe.stats };
+          const r = await mergeTwins(loaded.messages, (m) => (isLeftOut(job.content, m) ? null : media.body.probe(m)));
+          if (r.merged) { loaded.messages = r.messages; loaded.hdTwins = (loaded.hdTwins ?? 0) + r.merged; loaded.hdTwinsDropped = [...(loaded.hdTwinsDropped ?? []), ...r.dropped]; }
+          loaded.hdTwinsKey = twinKey;
+          addLap('looking for the two versions of HD pictures', clock() - t0);
+          if (dbg) {
+            // numbers only: how many pairs were compared and not joined, and why; the closest misses of the picture content check
+            // (mean and 90th percentile of the grey differences, the sizes of both pictures, the time between them)
+            const why = Object.entries(r.rejected ?? {}).map(([k, n]) => `${k} ${n}`).join(', ') || 'none';
+            const kb = (n) => `${Math.round(n / 1024)} KB`;
+            const near = (r.near ?? []).map((d) => `${d.mean.toFixed(1)}/${d.p90} (${d.dims?.[0]}x${d.dims?.[1]} ${kb(d.bytes?.[0] ?? 0)} vs ${d.dims?.[2]}x${d.dims?.[3]} ${kb(d.bytes?.[1] ?? 0)}, ${d.gap} s apart)`).join(' ');
+            const st = media.body.probe.stats, d = (k) => st[k] - (st0[k] ?? 0);
+            log(`debug: job ${results.length}: looking for the two versions of HD pictures took ${Math.round(clock() - t0)} ms${readNote(mTwins)}, ${r.merged} joined, not joined: ${why}${near ? `; closest misses ${near}` : ''}`);
+            log(`debug: job ${results.length}: HD twin search: ${d('images')} pictures opened for their shape (${Math.round(d('imageMs'))} ms; ${d('imageRanged')} from the start of the file, ${d('imageFull')} whole), ${d('thumbs')} thumbnails (${Math.round(d('thumbMs'))} ms; ${d('thumbPrefix')} from the start of the file, ${d('thumbFull')} whole), ${d('videos')} videos looked into (${Math.round(d('videoMs'))} ms: ${d('ranged')} by range, ${d('streamed')} streamed, ${(d('streamBytes') / 1048576).toFixed(0)} MB streamed)`);
+          }
         }
+        twinsMerged = loaded.hdTwins ?? 0; twinsDropped = loaded.hdTwinsDropped ?? [];
       }
       const target = { chatId: chat.chatId, selfId: summary.selfId, contactId: chat.recipientId };
       if (chat.recipient?.type === 'group') {

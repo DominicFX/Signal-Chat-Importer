@@ -20,9 +20,10 @@ import { waveformFromPcm16, withWaveform } from './waveform.js';
 import { contactBody, isVcardFile } from './bodies.js';
 import { parseVcard } from './vcard.js';
 import { textBody } from './format.js';
-import { jpegThumb, mp4Info, moovScanner, moovByRanges } from './twins.js';
+import { jpegThumb, jpegThumbFromStart, mp4Info, moovScanner, moovByRanges } from './twins.js';
 
 const now = () => globalThis.performance?.now?.() ?? Date.now();
+const HEAD_BYTES = 48 * 1024; // enough for the size of a JPEG: it is stated before the first scan, after the EXIF and colour profile segments
 
 const sha256 = (...b) => { const h = crypto.createHash('sha256'); for (const x of b) h.update(x); return h.digest(); }; // no joined copy of a big file
 
@@ -228,13 +229,28 @@ function probeFile(fsx, name, st) {
   let seen = null, made = null;
   if (isImage) {
     if (bytes >= STREAM_FROM) return null;
+    // A stored file is read by range: the size of a picture is in its first kilobytes, and the first scan of a progressive JPEG (all the
+    // thumbnail needs) is a small part of the file. Where that is not enough, or the file is compressed, the whole file is read as before.
     const info = () => (seen ??= Promise.resolve().then(() => {
       const t0 = now(); st.images++;
-      try { const i = sniff(name, fsx.read(file)); return i.type === 'image/jpeg' && i.w && i.h ? { w: i.w, h: i.h } : null; } catch { return null; } finally { st.imageMs += now() - t0; }
+      try {
+        const head = bytes > HEAD_BYTES ? fsx.readRange?.(file, 0, HEAD_BYTES) : null;
+        let i = head ? sniff(name, head) : null;
+        if (i && i.type === 'image/jpeg' && i.w && i.h) st.imageRanged++;
+        else { i = sniff(name, fsx.read(file)); st.imageFull++; }
+        return i.type === 'image/jpeg' && i.w && i.h ? { w: i.w, h: i.h } : null;
+      } catch { return null; } finally { st.imageMs += now() - t0; }
     }));
     const thumb = () => (made ??= Promise.resolve().then(() => {
       const t0 = now(); st.thumbs++;
-      try { return jpegThumb(fsx.read(file))?.grey ?? null; } catch { return null; } finally { st.thumbMs += now() - t0; }
+      try {
+        const part = Math.min(bytes, Math.max(128 * 1024, Math.ceil(bytes * 0.15)));
+        const head = part < bytes ? fsx.readRange?.(file, 0, part) : null;
+        const fast = head ? jpegThumbFromStart(head) : null;
+        if (fast) { st.thumbPrefix++; return fast.grey; }
+        st.thumbFull++;
+        return jpegThumb(fsx.read(file))?.grey ?? null;
+      } catch { return null; } finally { st.thumbMs += now() - t0; }
     }));
     return { type: 'image', bytes, info, thumb };
   }
@@ -262,7 +278,7 @@ function probeFile(fsx, name, st) {
 
 /** probe(m) for an attachment message, remembered per file. `probe.stats` counts what the probes cost (the debug report shows it). */
 function prober(fsx) {
-  const seen = new Map(), st = { images: 0, imageMs: 0, thumbs: 0, thumbMs: 0, videos: 0, videoMs: 0, ranged: 0, streamed: 0, streamBytes: 0 };
+  const seen = new Map(), st = { images: 0, imageMs: 0, imageRanged: 0, imageFull: 0, thumbs: 0, thumbMs: 0, thumbPrefix: 0, thumbFull: 0, videos: 0, videoMs: 0, ranged: 0, streamed: 0, streamBytes: 0 };
   const probe = (m) => {
     if (!m?.file) return null;
     if (!seen.has(m.file)) { let r = null; try { r = probeFile(fsx, m.file, st); } catch { r = null; } seen.set(m.file, r); }
@@ -300,11 +316,11 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
     const tFile = size >= 16 * 1048576 ? now() : 0;
     // A big file is encrypted piece by piece and written out at once (browser version): it is never in memory as a whole.
     const sink = size >= streamFrom && stashStream && typeof fsx.stream === 'function' && !isVcardFile(m.file) ? stashStream() : null;
-    let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length, seconds = null, bars = null;
+    let plain = null, fileName = m.file, info, voice, name, localKey, plainHash, length, seconds = null, bars = null, pushMs = 0;
     if (sink) {
       const e = beginEncrypt(size, sink), head = []; let headLen = 0;
       try {
-        fsx.stream(file, (piece) => { if (headLen < 262144) { const part = piece.subarray(0, 262144 - headLen); head.push(Buffer.from(part)); headLen += part.length; } e.push(piece); });
+        fsx.stream(file, (piece) => { if (headLen < 262144) { const part = piece.subarray(0, 262144 - headLen); head.push(Buffer.from(part)); headLen += part.length; } const t = now(); e.push(piece); pushMs += now() - t; });
       } catch (err) { try { sink.abort?.(); } catch { /* the original error is the one to show */ } throw err; }
       const r = e.finish();
       ({ name, localKey, plainHash } = r); length = size;
@@ -336,7 +352,7 @@ export function createAttachmentFactory(exportDir, { voiceCache = null, stickers
       blobs.push({ name, blob: stash?.(made.blob) ?? made.blob }); // the browser version moves the bytes out of memory at once (see web/shims/fs.js)
     }
     seen.n++; seen.bytes += length; seen.max = Math.max(seen.max, length);
-    if (tFile) say(`media: file no. ${seen.n}, ${mb(length)}, took ${Math.round(now() - tFile)} ms (${(length / 1048576 / Math.max(0.001, (now() - tFile) / 1000)).toFixed(0)} MB/s)`);
+    if (tFile) say(`media: file no. ${seen.n}, ${mb(length)}, took ${Math.round(now() - tFile)} ms (${(length / 1048576 / Math.max(0.001, (now() - tFile) / 1000)).toFixed(0)} MB/s${sink ? `; encrypting and writing ${Math.round(pushMs)} ms, the rest is reading` : ''})`);
     if (seen.n % 25 === 0 || seen.bytes - seen.loggedAt >= 50 * 1048576) { seen.loggedAt = seen.bytes; say(`media: ${seen.n} files done, ${mb(seen.bytes)} read, largest ${mb(seen.max)}`); }
     // An animation (a GIF sent as a looping video) is flagged so that Signal plays it in a loop without sound, like its own GIFs
     const gif = !voice && (m.gif ?? /-GIF-/.test(m.file)) && info.type.startsWith('video/');

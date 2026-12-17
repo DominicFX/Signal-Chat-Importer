@@ -253,7 +253,7 @@ test('convertVoices tells what the conversion cost, in numbers only', async () =
   const r = await convertVoices(dir, [{ kind: 'attachment', file: 'a-AUDIO-1.opus', voice: true }, { kind: 'attachment', file: 'a-AUDIO-2.opus', voice: true }], async () => Buffer.alloc(10), { log: (t) => lines.push(t), detail: true });
   assert.equal(r.done.size, 2);
   const line = lines.find((l) => l.startsWith('debug: voice messages:'));
-  assert.match(line, /^debug: voice messages: \d+ ms for 2 \(mean \d+ ms, slowest \d+ ms\); \d+ s of audio, [\d.]+x real time; decoding \d+ ms, encoding after it \d+ ms; \d+ KB in, \d+ KB out$/);
+  assert.match(line, /^debug: voice messages: \d+ ms for 2, 2 at a time, 0 tried again alone \(mean \d+ ms, slowest \d+ ms\); \d+ s of audio, [\d.]+x real time; decoding \d+ ms, encoding after it \d+ ms \(summed over the messages\); \d+ KB in, \d+ KB out$/);
   assert.equal((await convertVoices(dir, [], async () => null, { log: (t) => lines.push(t), detail: true })).done.size, 0);
 });
 
@@ -263,7 +263,77 @@ test('the debug report names the time of every step, what the twin search opened
   await importChat({ 'A-n.jpg': a.normal, 'A-h.jpg': a.hd }, [`${at('10:00:05')} Anna: <Anhang: A-n.jpg>`, `${at('10:00:06')} Anna: <Anhang: A-h.jpg>`], { debug: {}, log: (t) => lines.push(t) });
   const has = (re) => lines.find((l) => re.test(l));
   assert.match(has(/time per step/), /^debug: time per step: .*building the messages and media \d+ ms \(\d+ %\).*; the rest \d+ ms; total \d+ ms$/);
-  assert.match(has(/HD twin search opened/), /opened 2 pictures for their shape \(\d+ ms\), made 2 thumbnails \(\d+ ms\), looked into 0 videos/);
+  assert.match(has(/HD twin search:/), /HD twin search: 2 pictures opened for their shape \(\d+ ms; \d+ from the start of the file, \d+ whole\), 2 thumbnails \(\d+ ms; \d+ from the start of the file, \d+ whole\), 0 videos looked into/);
   assert.match(has(/verify decrypted/), /^debug: verify decrypted 1 new files, \d+ MB$/);
   assert.match(has(/looking for the two versions of HD pictures/), /, 1 joined, not joined: none$/);
+});
+
+test('convertVoices converts several messages at a time, tries a failed one again alone, and counts a failure once', async () => {
+  const ogg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(60)]);
+  const names = Array.from({ length: 8 }, (_, i) => `v${i}-AUDIO.opus`);
+  const dir = zipOf(Object.fromEntries(names.map((n) => [n, ogg])), 0).fs;
+  const msgs = names.map((file) => ({ kind: 'attachment', file, voice: true }));
+  let running = 0, peak = 0;
+  const slow = async () => { running++; peak = Math.max(peak, running); await new Promise((r) => setTimeout(r, 5)); running--; return Buffer.alloc(4); };
+  assert.equal((await convertVoices(dir, msgs, slow, { concurrency: 3 })).done.size, 8);
+  assert.equal(peak, 3, 'three at a time');
+  // the first try of every message fails while others run; the second try, alone, works
+  const tries = new Map(), flaky = async (b) => { const n = (tries.get(b) ?? 0); tries.set(b, n + 1); running++; peak = Math.max(peak, running); await new Promise((r) => setTimeout(r, 1)); running--; return tries.get(b) > 1 ? Buffer.alloc(4) : null; };
+  let calls = 0; const once = new Set();
+  const first = async (b) => { calls++; running++; await new Promise((r) => setTimeout(r, 1)); running--; if (calls <= 8) return null; return Buffer.alloc(4); };
+  const lines = [];
+  const r = await convertVoices(dir, msgs, first, { concurrency: 3, log: (t) => lines.push(t), detail: true });
+  assert.equal(r.done.size, 8); assert.equal(r.failed, 0, 'a retry that works is no failure');
+  assert.match(lines.find((l) => l.startsWith('debug: voice messages:')), /, 3 at a time, 8 tried again alone/);
+  // a message that fails alone as well counts once
+  const never = await convertVoices(dir, msgs.slice(0, 2), async () => null, { concurrency: 3 });
+  assert.deepEqual([never.done.size, never.failed], [0, 2]);
+  // concurrency 1 is the old way: one after the other, a failure counts at once
+  running = 0; peak = 0;
+  assert.equal((await convertVoices(dir, msgs, slow, { concurrency: 1 })).done.size, 8); assert.equal(peak, 1);
+});
+
+test('the first scan of a progressive JPEG is enough for the thumbnail: a prefix gives the same thumbnail or none, never a wrong one', () => {
+  for (const [name, buf] of Object.entries(JPEGS)) {
+    const whole = dcThumb(buf, 24);
+    if (!whole) continue; // baseline: not handled by this path at all
+    let hits = 0;
+    for (const frac of [0.02, 0.1, 0.25, 0.5, 0.9, 1]) {
+      const part = dcThumb(buf.subarray(0, Math.floor(buf.length * frac)), 24);
+      if (part) { hits++; assert.deepEqual(Array.from(part.grey), Array.from(whole.grey), `${name} at ${frac}`); }
+    }
+    assert.ok(hits >= 1, `${name}: the whole file always works`);
+  }
+});
+
+test('a picture in a stored ZIP is probed from the start of the file; a compressed one is read whole', async () => {
+  const a = twinFiles(1);
+  const big = Buffer.concat([a.hd, Buffer.alloc(0)]); // a progressive-or-baseline invented picture
+  for (const [level, label] of [[0, 'stored'], [6, 'compressed']]) {
+    const z = zipOf({ 'p.jpg': big }, level);
+    const probe = createAttachmentFactory(z.fs, { convertVoice: false }).body.probe;
+    const p = probe({ file: 'p.jpg' });
+    const i = await p.info(); await p.thumb();
+    assert.deepEqual([i.w, i.h], [320, 240]);
+    assert.equal(probe.stats.imageRanged + probe.stats.imageFull, 1, label);
+    if (level === 6) assert.deepEqual([probe.stats.imageRanged, probe.stats.thumbPrefix], [0, 0], 'a compressed file cannot be read by range');
+  }
+});
+
+test('a preview and the import that follows it search for HD twins once', async () => {
+  const a = twinFiles(1), root = mkTmp('hd-');
+  const { aep, dir } = makeBackup(root);
+  const zip = path.join(root, 'WhatsApp Chat - Anna.zip');
+  fs.writeFileSync(zip, zipSync({ '_chat.txt': Buffer.from([`${at('10:00:05')} Anna: <Anhang: A-n.jpg>`, `${at('10:00:06')} Anna: <Anhang: A-h.jpg>`].join('\n') + '\n'), 'A-n.jpg': a.normal, 'A-h.jpg': a.hd }));
+  const prep = await prepareExport(zip), lines = [];
+  const loaded = prep.source.load(prep.dir, { timeZone: 'UTC', me: 'Ich' });
+  const job = { label: 'x', exportDir: prep.dir, source: prep.source, loaded, me: 'Ich', timeZone: 'UTC', target: { mode: 'new', name: 'Anna Beispiel', phone: '+49 155 50199 01' } };
+  const base = { snapshotDir: dir, key: aep, validate: null, debug: {}, log: (t) => lines.push(t), jobs: [job] };
+  const preview = await runJobs(base);
+  assert.equal(preview.results[0].stats.hdTwins, 1);
+  const real = await runJobs({ ...base, outDir: path.join(root, 'out') });
+  assert.equal(real.results[0].stats.hdTwins, 1, 'the import counts what the preview joined');
+  assert.equal(real.newMedia, 1);
+  assert.equal(lines.filter((l) => /looking for the two versions of HD pictures took/.test(l)).length, 1, 'searched once');
+  assert.ok(lines.some((l) => /were looked for before \(the preview\), 1 joined, not searched again/.test(l)));
 });

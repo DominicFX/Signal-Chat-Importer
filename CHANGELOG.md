@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.3
+
+A real report of a 1.4 GB chat (import 62 s, preview 10 s) showed where the time goes: voice messages 46 %, building and copying the media 33 %, the verification 14 %, the search for HD twins 6 % (and 92 % of the preview). This version takes the three things that can be improved without a trade-off.
+
+- **The search for HD twins reads far less of the file** (how much less the next debug report will show; by the sizes involved, several times less). It read the whole of 753 pictures (661 MB in the preview) to find their size, and again to make the thumbnail. In a stored ZIP it now reads the first 48 KB of a picture for its size and, for the thumbnail, only the start of the file, which holds the whole first scan of a progressive JPEG; a cut-off thumbnail is never used (it either matches the full one exactly or the whole file is read as before). A compressed ZIP or a different kind of file is read whole, as before. In the real report the search was 6.6 s of the preview's 7.1 s.
+- **The import does not search again.** The preview already joined the HD twins and keeps the result with the export; the import (same "What to import" filter) reuses it and says so in the debug report. In the real report that was 3.9 s of 62 s.
+- **Voice messages are converted three at a time** (it was one after the other: 28 s for 103 messages, the codecs idle between them). A message that fails while others run is tried once more alone before it counts as failed, so a browser that cannot do it in parallel ends up as before. The debug report says how many ran at a time and how many were tried again.
+- **Debug report:** a new reason `turned` for pairs of pictures that are the same but one lies on its side (counted, not joined), the number of pictures read from the start of the file or whole, and for big files the split of the time into reading and encrypting/writing.
+
+Not changed, on purpose: the verification (14 %) decrypts every new file again and checks its hash; that is the safety net, and shortening it would be a trade-off. The AAC bitrate of voice messages (48 kbit/s makes them about 3 times the size of the WhatsApp originals) is also unchanged.
+
 ## 0.13.2
 
 - **The debug report now has the numbers to find what is slow.** A real report of a 1.4 GB chat (61 seconds for the import) showed where the time goes only by reading timestamps. Now the report (debug page only) says it directly:

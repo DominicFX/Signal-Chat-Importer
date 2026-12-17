@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.6.3
+
+Fixes (browser version)
+- A chosen or dropped export ZIP is read in place, piece by piece, instead of being copied into memory first. Measured in Chromium with a
+  400 MB ZIP: +412 MB of memory before, +7 MB now. On an iPhone, adding an 800 MB WhatsApp ZIP made Safari reload the page silently.
+- That is only the first of several copies. Importing and saving a 400 MB export still peaked at about **2.9 GB** (about six times its size),
+  so very large exports still run out of memory. The page now warns when an export is larger than 250 MB and recommends the desktop
+  version. Not tried on a real phone; the cause on the iPhone (memory) is likely but not proven.
+- Fixed in 0.6.2 already: the recovery key is no longer offered to the browser's password manager.
+
+## 0.6.2
+
+Fixes
+- The recovery key and the passwords of protected exports are no longer `type=password` fields: iOS Safari offered to save the key in the
+  Passwords app after typing it. They are text fields drawn as dots (`-webkit-text-security`), with the attributes that password managers
+  respect to stay away (`autocomplete=off`, `data-1p-ignore`, ...). *Show* still reveals the key. A browser that cannot draw the dots
+  keeps a real password field, so the key is never shown in clear by mistake (and may then still be offered to the password manager).
+- Open, not reproduced: on an iPhone the page reloaded after adding a WhatsApp ZIP (everything entered was gone). Only Chromium is available
+  for testing, so the cause is unknown; low memory is a suspect (the ZIP is held in memory).
+
+## 0.6.1
+
+Fixes
+- Phones: the buttons (privacy, time zone, language) moved below the title instead of squeezing it into a narrow column and running
+  off the screen; popovers use the full width, long words and buttons wrap. Checked in Chromium with an iPhone-sized screen in all 11
+  languages (no sideways scrolling); **not** tried on a real phone. Whether iOS Safari can pick the Signal backup *folder* with the
+  *Browse* button is untested. A ZIP of the backup can only be dropped onto the page, not chosen with the button (so not on a phone yet).
+
+## 0.6.0
+
+New: merge duplicate chats
+- Optional card *Merge duplicate chats* (window and browser version): pairs with the same phone number or the same name are proposed,
+  the chat with a Signal account is kept (a button swaps the direction), or you pick two chats yourself. Nothing is merged unless ticked.
+- The messages move into the kept chat, messages that exist in both are skipped, the emptied chat is removed; works together with an
+  import in one run and writes a new backup (the original stays untouched). Previews show how many messages move.
+- Limits: one-to-one chats only; the removed chat's contact stays in the backup, quotes/reactions in moved messages still point at it.
+- Verified with libsignal's validator and automated tests (including Chromium); not restored in the real Signal app.
+
+Docs
+- The README now says that new chats are written as *not registered* contacts.
+
 ## 0.5.0
 
 New: browser version (static files that any web server can host)

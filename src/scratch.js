@@ -62,7 +62,7 @@ class EncryptedFileSource {
 export class ScratchStore {
   /** @param {{mode?: 'memory'|'encrypted', dir?: string|null, maxBytes?: number}} o */
   constructor({ mode = 'memory', dir = null, maxBytes = 8 * 1024 ** 3 } = {}) {
-    this.mode = mode; this.maxBytes = maxBytes; this.items = new Map(); this.sources = new Set();
+    this.mode = mode; this.maxBytes = maxBytes; this.items = new Map(); this.sources = new Set(); this.closed = new WeakSet();
     this.key = crypto.randomBytes(32);            // never written anywhere
     if (mode === 'encrypted') {
       if (!dir) throw new UserError('needScratchFolder');
@@ -106,12 +106,20 @@ export class ScratchStore {
     return id;
   }
 
+  /** Registers a byte source that reads from somewhere else (the browser version: the chosen file itself). Nothing is copied. */
+  putSource(src) {
+    const id = crypto.randomBytes(12).toString('hex');
+    this.items.set(id, { source: src });
+    return id;
+  }
+
   has(id) { return this.items.has(id); }
 
   /** A byte source (see zipfs.js) for a stored upload. */
   source(id) {
     const it = this.items.get(id);
     if (!it) throw new UserError('exportRemoved');
+    if (it.source) { this.sources.add(it.source); return it.source; }
     const src = it.buf ? { buf: it.buf, size: it.buf.length, read: (o, l) => { if (o < 0 || l < 0 || o + l > it.buf.length) throw new Error('ZIP file is truncated or damaged'); return it.buf.subarray(o, o + l); }, close() {} } : new EncryptedFileSource(it.file, this.key);
     this.sources.add(src);
     return src;
@@ -121,12 +129,15 @@ export class ScratchStore {
     const it = this.items.get(id);
     if (!it) return;
     if (it.file) fs.rmSync(it.file, { force: true });
+    if (it.source) { this.closeOnce(it.source); this.sources.delete(it.source); }
     this.items.delete(id);
   }
 
+  closeOnce(src) { if (!this.closed.has(src)) { this.closed.add(src); src.close(); } }
+
   /** Removes everything and forgets the key. */
   destroy() {
-    for (const s of this.sources) s.close();
+    for (const s of this.sources) this.closeOnce(s);
     this.sources.clear();
     for (const id of [...this.items.keys()]) this.drop(id);
     if (this.dir) fs.rmSync(this.dir, { recursive: true, force: true });

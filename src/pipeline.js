@@ -4,6 +4,7 @@ import path from 'node:path';
 import { UserError } from './errors.js';
 import { deriveKeys, readFrames, summarize, writeSnapshot } from './backup.js';
 import { buildFrames, createContactChat, phoneDigits } from './importer.js';
+import { mergeChats } from './merge.js';
 import { createAttachmentFactory, createDryRunFactory, indexEntry } from './media.js';
 import { verifySnapshot } from './verify.js';
 import { ZipFS, openExport } from './zipfs.js';
@@ -65,6 +66,7 @@ const sumStats = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) 
  * @param {{k: object, frames: Buffer[]}} [o.session]  already-read backup (skips reading it again)
  * @param {object[]} o.jobs       { label, exportDir, source, me?, timeZone?, stickers?, loaded?,
  *                                  target: {mode:'existing', chatId} | {mode:'new', name, phone} }
+ * @param {{from: bigint, into: bigint}[]} [o.merges]  one-to-one chats to merge after the imports: the messages of `from` move into `into`
  * @param {string|null} o.outDir  where to write; null = preview only (nothing is written or encrypted)
  * @param {Function|null} [o.validate]  checks the written `main` file (default: libsignal's validator, which needs Node);
  *                                 null = do not validate (the browser version, which has no native libsignal)
@@ -133,9 +135,21 @@ export async function runJobs(o) {
       res.error = e.message; res.code = e.code; res.params = e.params;
     }
   }
-  const out = { results, total, warnings: [...new Set(warnings)] };
-  if (dryRun || !results.some((r) => r.ok)) return out;
-  if (results.some((r) => !r.ok)) return { ...out, aborted: true };
+  // Merging two chats of one person (after the imports, so a chat that was just filled can be merged too)
+  const merges = [];
+  for (const m of o.merges ?? []) {
+    const r = { from: m.from, into: m.into, ok: false };
+    merges.push(r);
+    try {
+      const done = mergeChats(working, summarize(working), m);
+      working.splice(0, working.length, ...done.frames);
+      Object.assign(r, { ok: true, moved: done.moved, duplicates: done.duplicates, fromName: done.fromName, intoName: done.intoName });
+    } catch (e) { r.error = e.message; r.code = e.code; r.params = e.params; }
+  }
+  const out = { results, merges, total, warnings: [...new Set(warnings)] };
+  if (dryRun) return out;
+  if (results.some((r) => !r.ok) || merges.some((r) => !r.ok)) return { ...out, aborted: true }; // one failure: nothing is written
+  if (!results.some((r) => r.ok) && !merges.some((r) => r.ok)) return out;
 
   // Output goes to its own folder; the originals stay untouched.
   const parent = path.dirname(o.snapshotDir);

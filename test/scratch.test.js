@@ -60,3 +60,16 @@ test('scratch store: the file on disk holds no plain bytes, a changed or cut fil
     assert.throws(() => new ScratchStore({ mode: 'encrypted' }), (e) => e.code === 'needScratchFolder');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('scratch store: a registered byte source is handed out as it is, nothing is copied, and drop/destroy close it', () => {
+  const data = crypto.randomBytes(1000); let closed = 0, reads = 0;
+  const mk = () => ({ size: data.length, read: (o, l) => { reads++; return data.subarray(o, o + l); }, close() { closed++; } });
+  const src = mk();
+  const store = new ScratchStore({ mode: 'memory' });
+  const id = store.putSource(src);
+  assert.ok(store.has(id));
+  assert.equal(store.source(id), src, 'the very same source');
+  assert.deepEqual(store.source(id).read(10, 5), data.subarray(10, 15)); assert.equal(reads, 1);
+  store.drop(id); assert.equal(closed, 1); assert.equal(store.has(id), false);
+  const id2 = store.putSource(mk()); store.source(id2); store.destroy(); assert.equal(closed, 2, 'destroy closes the sources that are in use');
+});

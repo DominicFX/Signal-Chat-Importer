@@ -19,6 +19,36 @@ export function nameTokens(s) {
     .filter(Boolean);
 }
 
+/**
+ * Pairs of one-to-one chats that probably belong to the same person: same phone number, or the same name.
+ * The chat with a Signal account (the one the person writes in) is the one to keep; otherwise the one with more messages.
+ * @param {object[]} chats  summarize().chats (a recipient with `aciHex` has a Signal account)
+ * @returns {{into: bigint, from: bigint, reason: 'number'|'name'}[]}
+ */
+export function suggestMerges(chats) {
+  const people = chats.filter((c) => c.recipient?.type === 'contact');
+  const pairs = [];
+  const taken = new Set();
+  const consider = (a, b, reason) => {
+    const id = [a.chatId, b.chatId].sort().join('|');
+    if (taken.has(id)) return;
+    taken.add(id);
+    const account = (c) => (c.recipient.aciHex ? 1 : 0);
+    const keepA = account(a) !== account(b) ? account(a) > account(b) : a.messageCount !== b.messageCount ? a.messageCount > b.messageCount : a.chatId < b.chatId;
+    pairs.push(keepA ? { into: a.chatId, from: b.chatId, reason } : { into: b.chatId, from: a.chatId, reason });
+  };
+  for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
+    const a = people[i], b = people[j];
+    if (a.recipient.e164 && a.recipient.e164 === b.recipient.e164) consider(a, b, 'number');
+  }
+  for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
+    const a = people[i], b = people[j];
+    const ta = nameTokens(a.recipient.name).join(' '), tb = nameTokens(b.recipient.name).join(' ');
+    if (ta && ta === tb) consider(a, b, 'name');
+  }
+  return pairs;
+}
+
 /** Phone numbers in international format (+...) found in a text, normalized to "+digits". */
 export function findPhones(text) {
   const out = new Set();

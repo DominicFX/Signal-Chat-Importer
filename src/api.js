@@ -9,7 +9,7 @@ import { workDirKind } from './media.js';
 import { ZipFS } from './zipfs.js';
 import { inspectBackup, runJobs, prepareExport } from './pipeline.js';
 import { describeExport } from './exports.js';
-import { suggestTarget, suggestGroup, suggestMembers } from './matching.js';
+import { suggestTarget, suggestGroup, suggestMembers, suggestMerges } from './matching.js';
 import { SOURCES } from './sources/index.js';
 import { UserError, checkTimeZone } from './errors.js';
 import { safeFileName } from './text.js';
@@ -70,6 +70,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
 
   const chatList = () => session.summary.chats.map((c) => ({
     chatId: c.chatId, type: c.recipient?.type ?? 'other', name: c.recipient?.name ?? '?', e164: c.recipient?.e164 ?? null, messageCount: c.messageCount,
+    hasAccount: !!c.recipient?.aciHex, // a contact with a Signal account (the person has written in Signal)
     members: c.recipient?.members?.map((m) => ({ id: m.id, name: m.name, e164: m.e164 })),
   }));
 
@@ -132,6 +133,11 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     };
   });
 
+  const toMerges = (merges) => (merges ?? []).map((m) => {
+    if (!/^\d+$/.test(String(m?.from)) || !/^\d+$/.test(String(m?.into))) throw new UserError('mergeChatMissing');
+    return { from: BigInt(m.from), into: BigInt(m.into) };
+  });
+
   const handlers = {
     async '/api/pick'({ kind }) {
       if (!pickPath) throw new UserError('pickerUnavailable');
@@ -151,7 +157,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
       const snapshotDir = snaps[snaps.length - 1];
       const { k, frames, summary } = inspectBackup(snapshotDir, key);
       session = { snapshotDir, k, frames, summary }; lockedWhy = null;
-      return { snapshot: path.basename(snapshotDir), snapshots: snaps.length, chats: chatList(), exports: [...exports.values()].map(view) };
+      return { snapshot: path.basename(snapshotDir), snapshots: snaps.length, chats: chatList(), mergeSuggestions: suggestMerges(session.summary.chats), exports: [...exports.values()].map(view) };
     },
     async '/api/exports/add'({ paths, tz }) {
       const added = [], failed = [];
@@ -223,14 +229,14 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     async '/api/lock'() { lock('manual'); return {}; },
     async '/api/ping'() { return {}; },
     async '/api/status'() { return { open: !!session, locked: lockedWhy, idleMinutes: privacy.idleMinutes }; },
-    async '/api/plan'({ jobs }) {
+    async '/api/plan'({ jobs, merges }) {
       if (!session) throw new UserError('openBackupFirst');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs), outDir: null });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), outDir: null });
     },
-    async '/api/import'({ jobs, outPath }) {
+    async '/api/import'({ jobs, merges, outPath }) {
       if (!session) throw new UserError('openBackupFirst');
       if (!outPath) throw new UserError('needOutputFolder');
-      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs), outDir: path.resolve(outPath), convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
+      return runJobs({ snapshotDir: session.snapshotDir, session, jobs: toJobs(jobs ?? []), merges: toMerges(merges), outDir: path.resolve(outPath), convertVoice: privacy.convertVoice, scratchDir: privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null, ...(light ? { validate: null, verifyNewOnly: true } : {}) });
     },
   };
 
@@ -249,6 +255,13 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
       lastActive = Date.now();
       const id = await scratch.put(stream);
       const handle = `upload:${id}`;
+      uploads.set(handle, safeFileName(name));
+      return handle;
+    },
+    /** Like upload(), but the bytes stay where they are: `src` is a random-access reader ({ size, read(off, len), close() }). */
+    uploadSource(name, src) {
+      lastActive = Date.now();
+      const handle = `upload:${scratch.putSource(src)}`;
       uploads.set(handle, safeFileName(name));
       return handle;
     },

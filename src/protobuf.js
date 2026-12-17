@@ -53,4 +53,9 @@ export const enc = {
   msg(f, parts, always = true) { const body = Buffer.concat(parts.filter(Boolean)); return !always && body.length === 0 ? Buffer.alloc(0) : Buffer.concat([tag(f, 2), varint(body.length), body]); },
 };
 
+/** Re-encodes a message that was split with parse() (the reverse of it; field order is kept). */
+export function build(fields) {
+  return Buffer.concat(fields.map((x) => (x.w === 0 ? Buffer.concat([tag(x.f, 0), varint(x.v)]) : x.w === 2 ? Buffer.concat([tag(x.f, 2), varint(x.v.length), x.v]) : Buffer.concat([tag(x.f, x.w), x.v]))));
+}
+
 export const cat = (...parts) => Buffer.concat(parts.filter(Boolean));

@@ -28,6 +28,19 @@ async function* chunks(file) {
   try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
 }
 
+/** A ZIP byte source (see src/zipfs.js) that reads slices of a File when asked. Needs a worker: FileReaderSync is synchronous. */
+function blobSource(blob) {
+  const reader = new FileReaderSync();
+  return {
+    size: blob.size,
+    read(off, len) {
+      if (off < 0 || len < 0 || off + len > blob.size) throw new Error('ZIP file is truncated or damaged');
+      return Buffer.from(reader.readAsArrayBuffer(blob.slice(off, off + len)));
+    },
+    close() {},
+  };
+}
+
 // Files of a Signal backup that the program reads completely must be loaded: the two small snapshot files and the
 // file index. All other files (the old media, possibly gigabytes) are only referenced and copied by reference.
 const mustLoad = (rel) => {
@@ -46,7 +59,12 @@ const ops = {
   },
 
   /** Stores a chosen ZIP in memory (like an upload in the desktop version) and returns its handle. */
-  async upload({ name, file }) { return { path: await api.upload(name, chunks(file)) }; },
+  async upload({ name, file }) {
+    // A chosen ZIP is read in place, piece by piece, when it is needed: it is not copied into memory (an export of several hundred MB
+    // used to fill the tab's memory; on an iPhone Safari then reloaded the page). Without FileReaderSync the old way is the fallback.
+    if (typeof FileReaderSync === 'function' && typeof Blob !== 'undefined' && file instanceof Blob) return { path: api.uploadSource(name, blobSource(file)) };
+    return { path: await api.upload(name, chunks(file)) };
+  },
 
   /** Puts the files of a chosen folder into the virtual file system and returns the folder's path there. */
   async mount({ kind, files }) {

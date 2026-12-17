@@ -38,9 +38,14 @@ What is different from the desktop version:
   the automated tests (`test/web.test.js`, and by hand with a larger test backup).
 - Voice messages are **not converted** (no ffmpeg in the browser): they stay Ogg/Opus, which iOS probably cannot play. Use the
   desktop version for chats with voice messages.
-- The old media of your backup are only referenced (not loaded) and are copied into the ZIP when you save; the chat exports,
-  the database file and the result are held in memory. Very large backups or exports (several GB) can exceed what your browser allows;
-  then use the desktop version. A single file in the result must be smaller than 4 GiB (ZIP limit).
+- The old media of your backup are only referenced (not loaded) and are copied into the ZIP when you save. A chosen or dropped export
+  **ZIP** is read in place (not copied into memory); an export **folder**, the database file and the result are held in memory.
+- **Memory is the limit.** Measured in Chromium with an invented 400 MB export (one big video): adding the ZIP costs almost nothing, but
+  importing and saving peaked at about **2.9 GB** (roughly six times the size of the new media, because the file is read, encrypted,
+  verified and then put into the ZIP). A browser tab that runs out of memory reloads by itself and everything entered is gone; the page
+  warns when an export is larger than 250 MB. Exports of several hundred MB (and phones) are therefore **not suitable**: use the desktop
+  version. A single file in the result must be smaller than 4 GiB (ZIP limit). Writing to the browser's file storage instead of memory
+  would lift this; it is not built yet.
 - No working folder / encrypted spool setting (nothing is written to disk until you save).
 - **Trust:** you have to trust whoever serves the page, because a site could serve changed code. Mitigations: the source is open,
   `BUILD-HASHES.txt` lists the SHA-256 of every served file (compare it with your own `npm run build:web`), and you can build and
@@ -112,6 +117,18 @@ Before anything is written, each card shows a **preview**: how many messages are
 **duplicates** that already exist in the Signal chat (same sender, same second, same text/kind) and will be skipped.
 Importing the same export twice, or overlapping exports, therefore does not create doubled messages.
 
+**Merging duplicate chats.** If one person ends up with two chats (for example one you imported as "name + number" and
+the one Signal created when the person wrote to you), open the optional *Merge duplicate chats* card. It lists pairs it
+found by the same phone number or the same name (the chat whose contact has a Signal account is proposed as the one to
+keep; *Swap direction* turns it around), or you pick any two chats with one person yourself. Nothing is merged until you tick
+the pair. The messages of the second chat move into the kept chat, messages that exist in both (same sender, same second,
+same text/kind) are not doubled, and the emptied chat is removed from the new backup. A merge can also be combined with an
+import in one run, and it always writes a new backup; the original is not changed. Limits: only chats with one person (no groups,
+no *Note to Self*); the contact entry of the removed chat stays in the backup, and quotes or reactions inside moved messages still
+point at it; two contacts with the same phone number cannot exist in one Signal backup (Signal's validator refuses that),
+so a pair is only offered/accepted when the numbers differ. Merging is in the window and the browser version, not in the
+command line. It was verified with libsignal's validator and automated tests (also in Chromium), **not** by restoring the result in the real Signal app.
+
 Drag & drop of folders works in the desktop window (Electron). In a normal browser (`npm run ui`) the browser hides the
 location of dropped folders, so paste the backup folder path instead; dropped **ZIP** exports work in both.
 
@@ -168,7 +185,7 @@ The encryption notice that WhatsApp writes at the top of every exported chat is 
 Calls: an unanswered call is stored as *missed* in both directions - that is how Signal itself records it. "Beendet"
 (ended) is treated as a connected call; this is an assumption, the export does not say more.
 
-**New chats:** a chat created this way is a contact with only a name and a phone number (no Signal account data).
+**New chats:** a chat created this way is a contact with a name and a phone number that is marked as *not registered* (no Signal account data).
 After restoring, Signal kept these chats with their names and phone numbers (seen in its re-export); how exactly the
 app displays such a contact is **not verified visually**.
 
@@ -219,6 +236,7 @@ only one contact card per message (see the table).
   ASCII text, so emoji before a formatted word are unverified.
 - Group events other than the three seen so far ("You created the group", "changed the group icon", "changed the description")
   may be imported as text lines - the export format for them is guessed.
+- Merging duplicate chats: not restored in the real Signal app; the removed chat's contact stays, and quotes/reactions in moved messages keep pointing at it. If the person later joins Signal with the same number, whether Signal links the new account to an imported number-only chat is **untested**.
 - Name suggestions are only hints: first names or similar names can belong to different people. Check before importing.
 - The Electron desktop window, including its hardening (sandbox, blocked navigation and permissions), could not be
   tested in the development environment (the UI itself was tested in a browser, including drag & drop of ZIP
@@ -234,7 +252,8 @@ only one contact card per message (see the table).
 - `src/zipfs.js` - reads ZIP exports in place with limits; `src/scratch.js` - encrypted temporary storage
 - `src/tgx.js` - Telegram's password-protected export container; `src/html.js` - small tolerant HTML reader; `src/sources/telegram.js` - the Telegram source
 - `src/importer.js`, `src/media.js` - builds Signal messages, encrypted attachments, new chats and the duplicate check
-- `src/matching.js` - suggests the target chat / group / group member (phone number, name)
+- `src/matching.js` - suggests the target chat / group / group member (phone number, name) and pairs of duplicate chats
+- `src/merge.js` - moves the messages of one chat into another (merging duplicate chats)
 - `src/format.js` - WhatsApp markup -> Signal text styles; `src/vcard.js`, `src/bodies.js` - contact cards and polls
 - `src/pipeline.js` - imports several chats into one new snapshot; `src/exports.js` describes an export for the UI
 - `src/verify.js` - decrypts every written attachment again and compares hashes

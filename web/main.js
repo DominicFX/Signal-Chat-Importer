@@ -66,8 +66,12 @@ async function readEntry(entry) {
 
 const label = (path, n) => ({ path, label: { name: path.split('/').pop(), files: n } });
 
+/** The program needs about six times the size of an export as memory (measured), and a tab that runs out of it reloads silently: warn early. */
+const BIG_BYTES = 250 * 1024 * 1024;
+const noteSize = (bytes) => { if (bytes > (globalThis.SCI_BIG_BYTES ?? BIG_BYTES)) document.dispatchEvent(new CustomEvent('sci-big', { detail: { bytes } })); };
 async function mountFolder(kind, files) {
   if (!files.length) return { path: null };
+  if (kind === 'export') noteSize(files.reduce((a, f) => a + (f.file?.size ?? 0), 0));
   const r = await call('mount', { kind, files });
   return label(r.path, files.length);
 }
@@ -86,13 +90,14 @@ window.fetch = async (input, init = {}) => {
       if (kind === 'exportFolder') { const files = await choose(inputs.folder); return reply(200, await mountFolder('export', files.map((file) => ({ path: relOf(file), file })))); }
       if (kind === 'exports') {
         const files = await choose(inputs.zips); const paths = [];
-        for (const f of files) paths.push((await call('upload', { name: f.name, file: f })).path);
+        for (const f of files) { noteSize(f.size); paths.push((await call('upload', { name: f.name, file: f })).path); }
         return reply(200, { path: paths });
       }
       return reply(400, { error: 'Unknown choice.' });
     }
     if (p === '/api/upload') {
       const name = url.searchParams.get('name') || 'export.zip';
+      noteSize(init.body?.size ?? 0);
       return reply(200, await call('upload', { name, file: init.body }));
     }
     return reply(200, await call('api', { path: p, body: JSON.parse(init.body || '{}') }));

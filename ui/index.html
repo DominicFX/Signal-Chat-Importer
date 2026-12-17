@@ -55,6 +55,8 @@
   .msg.bad { background:var(--badbg); color:var(--bad); } .msg.ok { background:var(--okbg); color:var(--ok); } .msg.warn { background:var(--warnbg); color:var(--warn); }
   .chat { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:10px 0; }
   .chat.excluded { opacity:.55; }
+  .mrow { display:grid; grid-template-columns:auto 1fr auto; gap:10px; align-items:start; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; }
+  .mrow .acts { display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; }
   .chat .head { display:flex; gap:10px; align-items:flex-start; }
   .chat .title { font-weight:600; } .chat .meta { color:var(--mute); font-size:13px; }
   .grow { flex:1; min-width:0; }
@@ -66,7 +68,22 @@
   .preview { margin-top:10px; font-size:13px; color:var(--mute); }
   .preview b { color:var(--ink); } .preview .bad { color:var(--bad); }
   details { margin-top:10px; } summary { cursor:pointer; color:var(--mute); font-size:13px; }
+  /* Secrets (recovery key, export passwords) are text fields drawn as dots: a password field makes the browser offer to save the key in its password manager (iOS did) */
+  .secret:not(.shown) { -webkit-text-security:disc; text-security:disc; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; } @media (max-width:560px) { .grid2 { grid-template-columns:1fr; } }
+  /* Phones: the buttons move below the title (they used to squeeze it into a narrow column and run off the screen), long words and file names wrap */
+  @media (max-width:640px) {
+    main { padding:16px 12px 64px; }
+    header.top { flex-direction:column; align-items:stretch; gap:10px; }
+    .tools { position:relative; flex-wrap:wrap; }
+    .pop { position:static; }
+    .popover, .popover.wide { inset-inline:0; min-width:0; max-width:none; width:auto; }
+    .card { padding-inline:14px; }
+    .mrow { grid-template-columns:auto 1fr; } .mrow .acts { grid-column:1 / -1; justify-content:flex-start; }
+    .row { flex-wrap:wrap; } .row > input, .row > select { flex:1 1 180px; }
+    .chat .head { flex-wrap:wrap; }
+    h1, .title, .meta, .small, label, .msg { overflow-wrap:anywhere; }
+  }
   .small { font-size:13px; color:var(--mute); }
   ul.res { margin:8px 0 0; padding-inline-start:20px; }
   .spin { display:inline-block; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r .8s linear infinite; vertical-align:-2px; margin-inline-end:6px; }
@@ -131,10 +148,22 @@
     <div class="row"><input type="text" id="bpath" dir="ltr" placeholder="/path/to/SignalBackups" spellcheck="false"><button id="bBrowse" hidden data-i18n="browse"></button></div>
     <div id="bPicked" class="small"></div>
     <label for="bkey" data-i18n="step1.key"></label>
-    <div class="row"><input type="password" id="bkey" dir="ltr" autocomplete="off" spellcheck="false"><button id="bShow" type="button"></button></div>
+    <div class="row"><input type="text" id="bkey" class="secret" dir="ltr" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-bwignore><button id="bShow" type="button"></button></div>
     <p class="small" data-i18n="step1.keyNote"></p>
     <div class="row" style="margin-top:8px"><button class="primary" id="bOpen" data-i18n="step1.open"></button><span id="bStatus" class="small"></span></div>
     <div id="bMsg"></div>
+  </section>
+
+  <section class="card off" id="cM">
+    <h2 data-i18n="merge.title"></h2>
+    <p class="small" data-i18n="merge.intro"></p>
+    <div id="mergeList"></div>
+    <details id="mergeManual"><summary data-i18n="merge.manualTitle"></summary>
+      <label for="mgInto" data-i18n="merge.pickInto"></label><select id="mgInto"></select>
+      <label for="mgFrom" data-i18n="merge.pickFrom"></label><select id="mgFrom"></select>
+      <div class="row" style="margin-top:8px"><button id="mgAdd" data-i18n="merge.add"></button></div>
+    </details>
+    <p class="small" data-i18n="merge.note"></p>
   </section>
 
   <section class="card off" id="c2">
@@ -142,6 +171,7 @@
     <div id="dropExp" class="drop" data-i18n="step2.drop"></div>
     <div class="row" style="margin-top:8px" id="expBtns" hidden><button id="eAddZip" data-i18n="step2.addZip"></button><button id="eAddDir" data-i18n="step2.addDir"></button></div>
     <div id="eMsg"></div>
+    <div id="bigMsg"></div>
     <div id="list"></div>
     <details><summary data-i18n="options"></summary>
       <div class="grid2">
@@ -169,8 +199,14 @@
 const WEB = !!globalThis.SCI_WEB;   // the browser version: everything runs inside this page (see web/main.js)
 const PICKER = WEB || '__PICKER__' === 'true';
 const $ = (id) => document.getElementById(id);
+// Masked text fields instead of password fields (see .secret). Browsers that cannot draw the dots keep a real password field.
+const MASKABLE = typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc');
+const SECRET_ATTRS = { autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': '', 'data-bwignore': '' };
+const isHidden = (el) => (MASKABLE ? !el.classList.contains('shown') : el.type === 'password');
+const setHidden = (el, hide) => { if (MASKABLE) el.classList.toggle('shown', !hide); else el.type = hide ? 'password' : 'text'; };
+if (!MASKABLE) $('bkey').type = 'password';
 const { LANGS, T } = globalThis.I18N;
-const S = { backup: null, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
+const S = { backup: null, merges: [], items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
 const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 // ---------- language ----------
@@ -219,7 +255,7 @@ function applyStatic() {
   document.documentElement.lang = l.locale; document.documentElement.dir = l.rtl ? 'rtl' : 'ltr';
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-html]')) el.innerHTML = t(el.dataset.i18nHtml); // texts of this program only, never user data
-  $('bShow').textContent = t($('bkey').type === 'password' ? 'step1.show' : 'step1.hide');
+  $('bShow').textContent = t(isHidden($('bkey')) ? 'step1.show' : 'step1.hide');
   $('langFlag').innerHTML = globalThis.FLAGS[S.lang]; $('langBtn').title = `${t('lang.title')}: ${l.name}`;
   $('tzBtn').title = t('tz.title'); $('tzTitle').textContent = t('tz.title'); $('tzSearch').placeholder = t('tz.search'); $('tzNote').textContent = t('tz.note');
   $('tzComputer').textContent = t('tz.computer', { zone: SYSTEM_TZ });
@@ -330,9 +366,9 @@ $('privLock').onclick = async () => { try { await api('/api/lock'); } catch { /*
 /** The program forgot the key and the opened chats: show step 1 again. */
 function onLocked(why) {
   clearTimeout(S.planTimer); S.planNo++; // a preview that is still planned or running must not use the wiped backup
-  S.backup = null; S.items = []; S.result = null; S.lockedWhy = why;
-  $('bkey').value = ''; $('bkey').type = 'password'; $('c1').classList.remove('done'); $('c2').classList.add('off');
-  box($('bMsg')); box($('eMsg')); box($('gMsg')); box($('gStatus'));
+  S.backup = null; S.items = []; S.merges = []; S.result = null; S.lockedWhy = why;
+  $('bkey').value = ''; setHidden($('bkey'), true); $('c1').classList.remove('done'); $('c2').classList.add('off');
+  box($('bMsg')); box($('eMsg')); box($('gMsg')); box($('gStatus')); box($('bigMsg'));
   paintNotice(); render(); updatePreview();
 }
 function paintNotice() {
@@ -404,14 +440,15 @@ if (PICKER) { for (const id of ['bBrowse', 'oBrowse']) $(id).hidden = false; $('
 async function pick(kind, input) { try { const r = await api('/api/pick', { kind }); if (r.path) { input.value = r.path; if (WEB) setPicked(r, kind); } } catch (e) { box($('bMsg'), () => note('bad', errText(e))); } }
 $('bBrowse').onclick = () => pick('backup', $('bpath'));
 $('oBrowse').onclick = () => pick('out', $('opath'));
-$('bShow').onclick = () => { const k = $('bkey'); k.type = k.type === 'password' ? 'text' : 'password'; $('bShow').textContent = t(k.type === 'password' ? 'step1.show' : 'step1.hide'); };
+$('bShow').onclick = () => { const k = $('bkey'); setHidden(k, !isHidden(k)); $('bShow').textContent = t(isHidden(k) ? 'step1.show' : 'step1.hide'); };
 $('bOpen').onclick = async () => {
   box($('bMsg')); box($('bStatus'), () => spin(t('step1.reading'))); $('bOpen').disabled = true;
   try {
     const r = await api('/api/backup', { path: $('bpath').value.trim(), key: $('bkey').value });
-    S.backup = r; S.lockedWhy = null; paintNotice(); $('bkey').value = ''; $('bkey').type = 'password'; $('c1').classList.add('done'); $('c2').classList.remove('off');
+    S.backup = r; S.lockedWhy = null; paintNotice(); $('bkey').value = ''; setHidden($('bkey'), true); $('c1').classList.add('done'); $('c2').classList.remove('off');
     const groups = r.chats.filter((c) => c.type === 'group').length, n = r.chats.length - groups;
     box($('bMsg'), () => note('ok', t('step1.opened', { snapshot: r.snapshot, chats: n, groups })));
+    S.merges = (r.mergeSuggestions ?? []).map((m) => ({ from: String(m.from), into: String(m.into), reason: m.reason, on: false }));
     for (const v of r.exports) { const it = S.items.find((i) => i.id === v.id); if (it) { it.suggestion = v.suggestion; applyDefault(it); } }
     render(); schedulePlan();
   } catch (e) { S.backup = null; $('c1').classList.remove('done'); box($('bMsg'), () => note('bad', errText(e))); }
@@ -419,6 +456,11 @@ $('bOpen').onclick = async () => {
 };
 
 // ---------- step 2: exports ----------
+/** Browser version: a big export may run the tab out of memory (it then reloads by itself and everything is gone): say so. */
+document.addEventListener('sci-big', (e) => {
+  const mb = e.detail.bytes / 1024 / 1024, size = mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB';
+  box($('bigMsg'), () => note('warn', t('web.bigWarn', { size })));
+});
 $('eAddZip').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exports' }); if (r.path?.length) addExports(r.path); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
 $('eAddDir').onclick = async () => { try { const r = await api('/api/pick', { kind: 'exportFolder' }); if (r.path) addExports([r.path]); } catch (e) { box($('eMsg'), () => note('bad', errText(e))); } };
 async function addExports(paths) {
@@ -464,7 +506,7 @@ const chatLabel = (c) => t('card.chatLabel', { name: (c.type === 'self' ? t('car
 /** A password-protected export: ask for the password (it is only sent to the local program, never stored). */
 function lockedCard(it) {
   const msg = h('div', { class: 'small', id: 'lk' + it.id });
-  const pw = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: t('card.password'), style: 'max-width:260px' });
+  const pw = h('input', { type: MASKABLE ? 'text' : 'password', class: 'secret', ...SECRET_ATTRS, placeholder: t('card.password'), style: 'max-width:260px' });
   const go = async () => {
     msg.replaceChildren();
     const value = pw.value; if (!value) return;
@@ -486,6 +528,7 @@ function lockedCard(it) {
 }
 
 function render() {
+  renderMerge();
   const list = $('list'); list.replaceChildren();
   const allChats = S.backup?.chats ?? [];
   for (const it of S.items) {
@@ -538,6 +581,43 @@ function render() {
   updatePreview();
 }
 
+// ---------- merging duplicate chats of one person ----------
+const chatById = (id) => (S.backup?.chats ?? []).find((c) => String(c.chatId) === String(id));
+const mergesOn = () => S.merges.filter((m) => m.on);
+const mergeLabel = (c) => c ? visible(c.name) + (c.e164 ? ' (' + c.e164 + ')' : '') : '?';
+function renderMerge() {
+  const card = $('cM'), list = $('mergeList');
+  card.classList.toggle('off', !S.backup);
+  list.replaceChildren();
+  if (!S.backup) return;
+  const people = S.backup.chats.filter((c) => c.type === 'contact');
+  if (!S.merges.length) list.append(h('p', { class: 'small' }, t('merge.none')));
+  else list.append(h('p', { class: 'small' }, t('merge.found')));
+  S.merges.forEach((m, i) => {
+    const a = chatById(m.from), b = chatById(m.into);
+    if (!a || !b) return;
+    list.append(h('div', { class: 'mrow' },
+      h('input', { type: 'checkbox', checked: m.on, onchange: (e) => { m.on = e.target.checked; schedulePlan(); } }),
+      h('div', {},
+        h('div', { dir: 'auto' }, t('merge.row', { from: mergeLabel(a), a: a.messageCount, into: mergeLabel(b), b: b.messageCount }),
+          h('span', { class: 'badge weak' }, t('merge.' + m.reason)), b.hasAccount ? h('span', { class: 'badge strong' }, t('merge.hasAccount')) : null),
+        h('div', { class: 'small', id: 'mv' + i }, '')),
+      h('div', { class: 'acts' },
+        h('button', { class: 'link', onclick: () => { [m.from, m.into] = [m.into, m.from]; renderMerge(); schedulePlan(); } }, t('merge.swap')),
+        h('button', { class: 'link', onclick: () => { S.merges.splice(i, 1); renderMerge(); schedulePlan(); } }, t('merge.remove')))));
+  });
+  const fill = (sel) => { const keep = sel.value; sel.replaceChildren(h('option', { value: '' }, '—'), ...people.map((c) => h('option', { value: c.chatId, selected: String(c.chatId) === keep }, mergeLabel(c) + ' · ' + c.messageCount))); };
+  fill($('mgInto')); fill($('mgFrom'));
+}
+$('mgAdd').onclick = () => {
+  const into = $('mgInto').value, from = $('mgFrom').value;
+  if (!into || !from || into === from) return;
+  const dup = S.merges.find((m) => (m.from === from && m.into === into) || (m.from === into && m.into === from));
+  if (dup) dup.on = true; else S.merges.push({ from, into, reason: 'manual', on: true });
+  $('mgInto').value = ''; $('mgFrom').value = '';
+  renderMerge(); schedulePlan();
+};
+
 // ---------- preview (what would be imported, what is a duplicate) ----------
 const jobsOf = () => S.items.filter((i) => i.include && !i.needsPassword).map((i) => ({
   id: i.id, me: i.me, tz: S.tz, stickers: $('stk').value, isGroup: !!i.isGroup,
@@ -546,17 +626,17 @@ const jobsOf = () => S.items.filter((i) => i.include && !i.needsPassword).map((i
 }));
 function schedulePlan() {
   clearTimeout(S.planTimer); S.plan = null; updatePreview();
-  const jobs = jobsOf();
-  if (!S.backup || !jobs.length) return;
+  const jobs = jobsOf(), merges = mergesOn().map(({ from, into }) => ({ from, into }));
+  if (!S.backup || !(jobs.length || merges.length)) return;
   const no = ++S.planNo;
   S.planTimer = setTimeout(async () => {
-    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady) }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), r }; updatePreview(); } }
+    try { const r = await api('/api/plan', { jobs: jobs.filter(jobReady), merges }); if (no === S.planNo) { S.plan = { jobs: jobs.filter(jobReady), merges, r }; updatePreview(); } }
     catch (e) { if (no === S.planNo) { S.plan = { error: e }; updatePreview(); } }
   }, 350);
 }
 const jobReady = (j) => j.me && !j.unmapped?.length && (j.target.mode === 'existing' ? j.target.chatId : j.target.name?.trim() && j.target.phone?.trim());
 function updatePreview() {
-  const jobs = jobsOf(); let ok = jobs.length > 0 && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0;
+  const jobs = jobsOf(), ms = mergesOn(); let ok = (jobs.length > 0 || ms.length > 0) && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0;
   const byId = new Map();
   if (S.plan?.r) S.plan.jobs.forEach((j, n) => byId.set(j.id, S.plan.r.results[n]));
   for (const j of jobs) {
@@ -576,9 +656,20 @@ function updatePreview() {
     if (res.mergedIntoNewChat) parts.push(' · ' + t('pv.merged'));
     el?.replaceChildren(...parts);
   }
-  $('c3').classList.toggle('off', !S.backup || !jobs.length);
-  $('sum').textContent = jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : t('step3.noChats');
-  $('go').disabled = !(ok && newTotal > 0 && $('opath').value.trim()) || S.busy;
+  S.merges.forEach((m, i) => { // one line per merge row; only the ticked ones are part of the plan
+    const el = $('mv' + i); if (!el) return;
+    if (!m.on) { el.replaceChildren(); return; }
+    const res = S.plan?.r?.merges?.[ms.indexOf(m)];
+    if (S.plan?.error) { ok = false; el.replaceChildren(h('span', { class: 'bad' }, errText(S.plan.error))); }
+    else if (!res) { ok = false; el.replaceChildren(spin(t('pv.checking'))); }
+    else if (!res.ok) { ok = false; el.replaceChildren(h('span', { class: 'bad' }, errText(res))); }
+    else el.replaceChildren(t('merge.preview', { moved: res.moved, dup: res.duplicates }));
+  });
+  $('c3').classList.toggle('off', !S.backup || !(jobs.length || ms.length));
+  $('sum').textContent = jobs.length || ms.length
+    ? [jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : null, ms.length ? t('step3.mergeCount', { k: ms.length }) : null].filter(Boolean).join(' ')
+    : t('step3.noChats');
+  $('go').disabled = !(ok && (newTotal > 0 || ms.length > 0) && $('opath').value.trim()) || S.busy;
 }
 $('opath').oninput = updatePreview; $('stk').onchange = schedulePlan;
 
@@ -600,13 +691,16 @@ function saveBox() {
   return h('div', {}, kids);
 }
 function resultNode(r) {
-  const failed = r.results.filter((x) => !x.ok);
+  const failed = r.results.filter((x) => !x.ok), failedMerges = (r.merges ?? []).filter((x) => !x.ok);
   const valid = r.validation?.ok || (WEB && r.validation?.skipped);
-  const out = h('div', { class: 'msg ' + (failed.length ? 'bad' : valid ? 'ok' : 'warn') });
-  if (failed.length) out.append(h('div', {}, t('step3.failedHead')), h('ul', { class: 'res' }, failed.map((f) => h('li', { dir: 'auto' }, `${visible(f.label)}: ${errText(f)}`))));
+  const out = h('div', { class: 'msg ' + (failed.length || failedMerges.length ? 'bad' : valid ? 'ok' : 'warn') });
+  if (failed.length || failedMerges.length) out.append(h('div', {}, t('step3.failedHead')), h('ul', { class: 'res' }, [
+    ...failed.map((f) => h('li', { dir: 'auto' }, `${visible(f.label)}: ${errText(f)}`)),
+    ...failedMerges.map((f) => h('li', { dir: 'auto' }, `${mergeLabel(chatById(f.from))} → ${mergeLabel(chatById(f.into))}: ${errText(f)}`))]));
   else {
     out.append(h('div', {}, r.validation?.ok ? t('step3.done') : valid ? t('step3.doneUnchecked') : t('step3.notValid', { error: r.validation?.error })),
       h('ul', { class: 'res' }, r.results.map((x) => h('li', { dir: 'auto' }, t('step3.line', { label: visible(x.label), target: x.createdChat ? t('step3.newChat') : visible(x.targetName ?? ''), added: addedCount(x.stats), dup: x.stats.skippedExisting })))),
+      ...(r.merges?.length ? [h('ul', { class: 'res' }, r.merges.map((x) => h('li', { dir: 'auto' }, t('step3.mergeLine', { from: visible(x.fromName), into: visible(x.intoName), moved: x.moved, dup: x.duplicates }))))] : []),
       h('div', { class: 'small', style: 'margin-top:8px' }, t('step3.integrity', { a: r.verification.checkedAttachments, p: r.verification.problems.length, m: r.newMedia })),
       ...(WEB ? [] : [h('div', { style: 'margin-top:8px' }, t('step3.output') + ' ', h('code', { dir: 'ltr' }, r.outSnapshot))]),
       h('div', { class: 'small', style: 'margin-top:6px' }, t(WEB ? 'web.restore' : 'step3.restore')),
@@ -618,7 +712,7 @@ function resultNode(r) {
 $('go').onclick = async () => {
   S.busy = true; $('go').disabled = true; box($('gMsg')); box($('gStatus'), () => spin(t('step3.running')));
   try {
-    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), outPath: $('opath').value.trim() });
+    const r = await api('/api/import', { jobs: jobsOf().filter(jobReady), merges: mergesOn().map(({ from, into }) => ({ from, into })), outPath: $('opath').value.trim() });
     box($('gMsg'), () => resultNode(r));
   } catch (e) { box($('gMsg'), () => note('bad', errText(e))); }
   S.busy = false; box($('gStatus')); updatePreview();

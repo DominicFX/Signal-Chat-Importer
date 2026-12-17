@@ -21,7 +21,7 @@ export function messageKey(authorId, dateSent, kind, text = '') {
   return `${authorId}|${second(dateSent)}|${kind}${kind === 'text' || kind === 'poll' ? '|' + clean(text) : ''}`;
 }
 
-function existingKind(item) {
+export function existingKind(item) {
   const std = get(item, 11);
   if (std) {
     const f = parse(std);

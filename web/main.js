@@ -59,6 +59,7 @@ function makeInput(attrs) {
 const inputs = {};
 document.addEventListener('DOMContentLoaded', () => {
   inputs.folder = makeInput({ webkitdirectory: '', multiple: '' });
+  inputs.backupZip = makeInput({ accept: '.zip,application/zip' });
   inputs.zips = makeInput({ multiple: '' }); // any files: ZIPs, chat .txt files, or a chat .txt together with its photos and videos
 });
 /** Opens a chooser and resolves with the chosen files ([] when cancelled). Call it synchronously from a click. */
@@ -110,6 +111,7 @@ window.fetch = async (input, init = {}) => {
     if (p === '/api/pick') {
       const { kind } = JSON.parse(init.body || '{}');
       if (kind === 'out') return reply(200, { path: '/out' });
+      if (kind === 'backupZip') { const files = await choose(inputs.backupZip); return reply(200, await mountFolder('backup', files.map((file) => ({ path: file.name, file })))); }
       if (kind === 'backup') { const files = await choose(inputs.folder); return reply(200, await mountFolder('backup', files.map((file) => ({ path: relOf(file), file })))); }
       if (kind === 'exportFolder') { const files = await choose(inputs.folder); return reply(200, await mountFolder('export', files.map((file) => ({ path: relOf(file), file })))); }
       if (kind === 'exports') {
@@ -166,9 +168,23 @@ async function saveFolder(progress) {
   try { await call('saveFolder', { handle }); return {}; } finally { onProgress = null; }
 }
 
+// Some browsers switch off the just-in-time compiler for JavaScript (GrapheneOS's browser by default, iPhone Lockdown Mode).
+// The encryption here is JavaScript and then takes about 30 times as long (measured), so the page says so before anything starts.
+function noAccelerator() {
+  const limit = globalThis.SCI_SLOW_MS ?? 30; // with the compiler this loop takes a few milliseconds, without it far longer
+  for (let run = 0; run < 3; run++) {
+    const t = performance.now(); let x = 0;
+    for (let i = 0; i < 3e6; i++) x = (x + i * 7) & 0xffff;
+    if (performance.now() - t < limit && x >= 0) return false;
+  }
+  return true;
+}
+
 window.SCI_WEB = {
+  noAccelerator: noAccelerator(),
   canSaveFolder, saveZip, saveFolder,
   dropFolder: async (entry, kind) => mountFolder(kind, await readEntry(entry)),
+  zipBackup: async (file) => mountFolder('backup', [{ path: file.name, file }]),
   set onLocked(fn) { onLocked = fn; },
   wipe: () => call('wipe'),
 };

@@ -4,6 +4,7 @@
 //   marker  file name that identifies an export of this source
 //   detect  optional: detect(root) returns the export file system to read from (or null) - for containers like an encrypted export
 //   load    reads the export (see zipfs.js: a ZIP or folder, nothing is extracted) and returns
+//           (opts: me, timeZone, password, fileName)
 //           { messages, senders, me, warnings }
 //
 // Every message is normalized to:
@@ -25,8 +26,9 @@ import { UserError } from '../errors.js';
 import { openExport } from '../zipfs.js';
 import { whatsapp } from './whatsapp.js';
 import { telegram } from './telegram.js';
+import { threema } from './threema.js';
 
-export const SOURCES = [whatsapp, telegram];
+export const SOURCES = [whatsapp, telegram, threema];
 
 export const getSource = (id) => {
   const s = SOURCES.find((x) => x.id === id);

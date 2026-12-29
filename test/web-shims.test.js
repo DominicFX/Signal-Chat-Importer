@@ -90,3 +90,12 @@ test('web shim path equals node:path.posix for what the program uses', () => {
   assert.equal(wp.relative('/a/b', '/a/c/d'), nodePath.posix.relative('/a/b', '/a/c/d'));
   assert.equal(wp.basename('/x/y.zip', '.zip'), 'y');
 });
+
+test('web shim crypto: SHA-1 (HMAC, PBKDF2) and AES-ECB, as the password-protected ZIP format needs them, equal Node', () => {
+  const key = rnd(32), data = rnd(4096);
+  assert.ok(wc.createHmac('sha1', key).update(data).digest().equals(nodeCrypto.createHmac('sha1', key).update(data).digest()));
+  assert.ok(wc.pbkdf2Sync(Buffer.from('pw'), key, 1000, 66, 'sha1').equals(nodeCrypto.pbkdf2Sync(Buffer.from('pw'), key, 1000, 66, 'sha1')));
+  const a = wc.createCipheriv('aes-256-ecb', key, null), b = nodeCrypto.createCipheriv('aes-256-ecb', key, null);
+  a.setAutoPadding(false); b.setAutoPadding(false);
+  assert.ok(a.update(data).equals(b.update(data)));
+});

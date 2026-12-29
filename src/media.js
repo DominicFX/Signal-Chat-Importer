@@ -146,10 +146,12 @@ function webpSize(b) {
 }
 
 /** Find ffmpeg: environment variable, bundled ffmpeg-static, otherwise PATH. */
-let ffmpegCache;
+let ffmpegCache, ffmpegTool = null;
+/** An ffmpeg that the user had the app download (see voice-tool.js); looked for again after an installation. */
+export function setFfmpegTool(file) { ffmpegTool = file; ffmpegCache = undefined; }
 export function findFfmpeg() {
   if (ffmpegCache !== undefined) return ffmpegCache;
-  const candidates = [process.env.FFMPEG_PATH];
+  const candidates = [process.env.FFMPEG_PATH, ffmpegTool];
   try { candidates.push(createRequire(import.meta.url)('ffmpeg-static')); } catch { /* optional */ }
   candidates.push('ffmpeg');
   const env = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }; // no recovery key in the child's environment

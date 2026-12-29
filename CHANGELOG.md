@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.4.0
+
+- **Threema (iPhone):** the password-protected chat export ("Export chat") can be imported: texts, pictures, voice
+  messages, files, calls, replies, group chats. Checked with one small real export (German); other people's messages,
+  replies and calls follow the app's source code and are not yet tried with real files. The Android app is not read yet.
+- ZIP files with AES encryption can be read, in the program and in the browser.
+
+## 1.3.1
+
+- **Much faster reading of chat exports:** times are converted with one formatter per time zone instead of a new one for
+  every time. Reading and preview of 20,000 invented messages: 12.0 s before, 0.9 s now (desktop engine, on a computer;
+  browser: 6.1 s before, 0.6 s now). The resulting times are unchanged.
+
+## 1.3.0
+
+- **Apps to download** for Windows, macOS and Linux, built by a GitHub workflow. ffmpeg is not included.
+- **Voice messages** in the apps are converted with the system's own encoder where there is one; otherwise the app offers
+  the ffmpeg add-on: one click, fixed checksum, from its publisher. Step 3 says so when it matters.
+- **Browser version:** *Choose a ZIP* for the backup (useful on Android). A zipped backup is no longer unpacked into memory.
+- The page warns when the browser runs JavaScript without its accelerator (GrapheneOS, iPhone Lockdown Mode): the
+  import then takes about 30 times as long (measured in Chromium on a computer).
+- Fixed: `jpeg-js` was listed as a development tool only; a package without development tools would not have started.
+
+## 1.2.0
+
+- **Guided steps:** only the current step is open, finished steps fold up, and each step has a short "how do I get this" help.
+- **Restore instructions corrected** (all languages): a local backup is restored by installing Signal again and choosing "Restore or Transfer", not from Signal's settings.
+- Fixed in the desktop version: choosing the output folder with "Browse..." left "Create backup" greyed out.
+- The content filter ("What to import?") moved next to the chats; merging duplicate chats moved below them and folds up.
+- New, short README with screenshots; the technical details moved to `docs/DETAILS.md`.
+
+## 1.1.1
+
+- Merging two chats: two different messages of one sender at exactly the same millisecond now get two times. Signal on Android keeps only one message per chat, sender and time and would refuse to restore such a backup (found by reading Signal-Android 8.39.5; not tried on a device).
+
+## 1.1.0
+
+- **Report for the developer**, on the normal page: choose any file that is not read or goes wrong, say what happened, and get one text that describes how the files are built - never what they say - together with warnings, device and log. Copy it, save it, or open a GitHub issue (issue form included). It replaces the error box that used to appear on the normal page; the debug page is unchanged.
+- The project is described as what it is: an importer for chats from other messengers (WhatsApp and Telegram today), not an iPhone tool. Which exports are tested is listed separately.
+
 ## 1.0.2
 
 - Easier to find: new README title and introduction, a FAQ and a short German section; a descriptive title and description for the importer page, a landing page with a short guide (English and German) and a sitemap.

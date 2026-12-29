@@ -66,6 +66,8 @@ export function findPhones(text) {
 /** Name of the chat partner from a typical export file name ("WhatsApp Chat - Name.zip"). */
 export function titleFromFileName(fileName) {
   const base = fileName.replace(/\.(zip|txt)$/i, '').replace(/[_]+/g, ' ');
+  const threema = /^threema[\s-]+(.+?)[\s-]+\d{8,14}(?:\s*\(\d+\))?$/i.exec(base.trim()); // "Threema_Name_202612291559.zip"
+  if (threema) return threema[1].trim();
   const m = /^(?:whatsapp[\s-]*chat[\s-]*(?:with|mit|avec|con)?[\s-]*)(.+)$/i.exec(base.trim());
   return (m ? m[1] : base).replace(/^[\s-]+|[\s-]+$/g, '').trim();
 }

@@ -1,0 +1,23 @@
+name: Report a problem or an export that is not supported
+description: Attach the developer report made by the importer
+title: "Report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In the importer, open **"Export not recognized, or something not working?"**, choose the file that fails and press **Create report**.
+        The report holds no messages, names or numbers. Issues are public: read it before you post it, and **never attach the chat export itself**.
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you expect, what happened?
+      description: Which messenger and which phone did the export come from?
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Developer report
+      description: Paste the report here, or drag the saved text file into this box.
+    validations:
+      required: true

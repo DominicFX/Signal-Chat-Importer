@@ -1,0 +1,12 @@
+node_modules/
+# Echte Chats, Backups und Schlüssel gehören nie ins Repository
+*.zip
+signal-backup-*/
+SignalBackups/
+*.key
+.env
+out/
+dist-web/
+dist-app/
+electron/codec.bundle.js
+.dev.vars

@@ -101,3 +101,18 @@ test('merge suggestions: same number or same name; the chat with an account is k
   assert.deepEqual(suggestMerges([chat(2n, '李小龍', null, 'x', 4), chat(3n, '李小龍', '+8613', null, 9)]).map((x) => [x.into, x.from, x.reason]), [[2n, 3n, 'name']], 'names without spaces work');
   assert.deepEqual(suggestMerges([{ chatId: 1n, messageCount: 1, recipient: { type: 'group', name: 'G' } }, { chatId: 2n, messageCount: 1, recipient: { type: 'group', name: 'G' } }]), [], 'groups are never suggested');
 });
+
+// Signal on Android keeps ONE message per chat, sender and sent time (a unique index, rebuilt after a restore): two different
+// messages with the same three would make the whole restore fail. Two chats of one person can hold such a pair.
+test('merge: two different messages of one sender at the same millisecond get two times', () => {
+  const { frames } = makeBackup(mkTmp('sci-merge-'));
+  frames.push(...buildFrames(frames, { chatId: 2n, selfId: 1n, contactId: A_ID }, [say(8, 'erste Fassung', false), say(8, 'auch ich', true)]).frames);
+  frames.push(...buildFrames(frames, { chatId: 3n, selfId: 1n, contactId: B_ID }, [say(8, 'andere Fassung', false), say(8, 'und ich', true)]).frames);
+  const r = mergeChats(frames, summarize(frames), { from: CHAT_B, into: CHAT_A });
+  const msgs = texts(r.frames, CHAT_A);
+  const keys = msgs.map((m) => `${m.author}|${m.at}`);
+  assert.equal(new Set(keys).size, keys.length, `two messages share sender and time: ${keys.join(' ')}`);
+  assert.equal(msgs.find((m) => m.text === 'erste Fassung').at, T(8), 'the kept chat keeps its time');
+  assert.equal(msgs.find((m) => m.text === 'andere Fassung').at, T(8) + 1, 'the moved one comes a millisecond later');
+  assert.equal(msgs.find((m) => m.text === 'und ich').at, T(8) + 1);
+});

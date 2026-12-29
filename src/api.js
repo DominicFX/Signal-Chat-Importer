@@ -1,11 +1,12 @@
 // The program's logic behind the user interface, independent of how it is reached: the local server (server.js) calls it
 // over HTTP, the browser version calls it directly. It holds the opened backup, the loaded exports and the settings.
+import { VOICE_TOOL, voiceToolFile, voiceToolPath, installVoiceTool } from './voice-tool.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findSnapshots, extractZip } from './zip.js';
 import { ScratchStore } from './scratch.js';
-import { workDirKind } from './media.js';
+import { workDirKind, findFfmpeg, setFfmpegTool } from './media.js';
 import { ZipFS } from './zipfs.js';
 import { inspectBackup, runJobs, prepareExport } from './pipeline.js';
 import { describeExport } from './exports.js';
@@ -30,7 +31,7 @@ const HEAVY = new Set(['/api/plan', '/api/import', '/api/backup']);
  *                                      are decrypted again (the old media files are copied unchanged and are never loaded into memory)
  * @param {Function|null} [o.onLock]    called after everything was wiped from memory (the browser version also wipes its file system)
  */
-export function createApi({ pickPath = null, prefsPath = null, idleMinutes = null, idleCheckMs = 5_000, maxUploadBytes = 8 * 1024 ** 3, convertVoice = null, voiceConverter = null, light = false, onLock = null, log = null, stash = null, stashStream = null } = {}) {
+export function createApi({ pickPath = null, prefsPath = null, idleMinutes = null, idleCheckMs = 5_000, maxUploadBytes = 8 * 1024 ** 3, convertVoice = null, voiceConverter = null, voiceSupport = null, voiceTool = null, light = false, onLock = null, log = null, stash = null, stashStream = null } = {}) {
   const note = (text) => { try { log?.(text); } catch { /* a broken logger must never break an import */ } };
   let tmpRoot = null;               // only for an unpacked (still encrypted) Signal backup; created when needed
   let session = null;               // the opened Signal backup: { snapshotDir, k (derived keys), frames, summary } - memory only, the key text is not kept
@@ -88,6 +89,8 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
       defaults: { name: info.title, phone: info.phones[0] ?? '' },
     };
   };
+  if (voiceTool && fs.existsSync(voiceToolPath(voiceTool.dir))) setFfmpegTool(voiceToolPath(voiceTool.dir)); // installed earlier
+
   const view = (e) => {
     if (!e.info) return { id: e.id, fileName: e.fileName, needsPassword: true }; // a password-protected export that is not unlocked yet
     return { id: e.id, fileName: e.fileName, ...e.info, ...targetOf(e.info) };
@@ -96,7 +99,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
   /** Load (and cache) an export with the user's current "who am I" and time-zone settings. */
   const loadFor = (e, me, tz) => {
     const k = `${me ?? ''}|${tz ?? ''}`;
-    if (!e.loaded.has(k)) e.loaded.set(k, e.prep.source.load(e.prep.dir, { me: me || null, timeZone: checkTimeZone(tz || 'Europe/Berlin') }));
+    if (!e.loaded.has(k)) e.loaded.set(k, e.prep.source.load(e.prep.dir, { me: me || null, timeZone: checkTimeZone(tz || 'Europe/Berlin'), fileName: e.fileName }));
     return e.loaded.get(k);
   };
 
@@ -264,7 +267,7 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
     },
     // Privacy: what is kept where, and when the program forgets. Nothing here is secret.
     async '/api/privacy'() {
-      return { ...privacy, voiceTemp: workDirKind(privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null), open: !!session, locked: lockedWhy };
+      return { ...privacy, voiceTemp: voiceConverter ? 'none' : workDirKind(privacy.scratchMode === 'encrypted' ? privacy.scratchDir : null), open: !!session, locked: lockedWhy };
     },
     async '/api/privacy/set'(b) {
       if (b.idleMinutes !== undefined) { const n = Number(b.idleMinutes); if (Number.isFinite(n) && n >= 0 && n <= 24 * 60) privacy.idleMinutes = n; }
@@ -282,6 +285,18 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
       return { ...privacy };
     },
     /** Wipes the opened backup, the key and everything loaded from memory right now. */
+    /** Can voice messages be converted here, and if not: can the missing program be fetched? */
+    async '/api/voice'() {
+      const can = voiceConverter ? (voiceSupport ? await voiceSupport() : true) : !!findFfmpeg();
+      const file = !can && voiceTool ? voiceTool.file ?? voiceToolFile() : null;
+      return { canConvert: can, builtin: !!voiceConverter && can, install: file ? { name: VOICE_TOOL.name, license: VOICE_TOOL.license, source: VOICE_TOOL.source, mb: Math.round(file.size / 1048576) } : null };
+    },
+    async '/api/voice/install'() { // only ever on the user's click; the one time this program fetches something from the internet
+      if (!voiceTool) throw new UserError('voiceToolNone');
+      setFfmpegTool(await installVoiceTool(voiceTool));
+      if (!findFfmpeg()) throw new UserError('voiceToolBroken');
+      return { canConvert: true };
+    },
     async '/api/lock'() { lock('manual'); return {}; },
     async '/api/ping'() { return {}; },
     async '/api/status'() { return { open: !!session, locked: lockedWhy, idleMinutes: privacy.idleMinutes }; },

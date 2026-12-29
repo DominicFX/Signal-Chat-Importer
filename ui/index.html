@@ -43,6 +43,16 @@
   .card h2 { font-size:16px; margin:0 0 10px; display:flex; gap:10px; align-items:center; }
   .num { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--accent); color:var(--accent-ink); font-size:13px; font-weight:600; }
   .done .num { background:var(--ok); }
+  /* Guided steps: only the current step is open; a finished one shows its title and a one-line summary */
+  .card.shut > :not(h2):not(#bMsg) { display:none !important; }
+  .card.shut > h2 { margin:0; cursor:pointer; }
+  .card.shut > #bMsg .msg { margin-top:8px; }
+  .chg { margin-inline-start:auto; font-size:13px; font-weight:400; color:var(--accent); }
+  .card:not(.past) > h2 .chg, .card.off > h2 .chg { display:none; }
+  .card.shut:not(.past) > h2 { cursor:default; } .card.shut:not(.off) > h2 { cursor:pointer; }
+  .help { margin:0 0 12px; } .help summary { color:var(--accent); } .help ol { margin:8px 0 0; padding-inline-start:20px; font-size:14px; } .help p { margin:8px 0 0; font-size:14px; }
+  #navNext { display:flex; justify-content:flex-end; margin:14px 0; } #navNext button { min-width:160px; }
+  #mergeBox > summary { font-size:14px; }
   label { display:block; font-size:13px; color:var(--mute); margin:10px 0 4px; }
   input[type=text], input[type=password], select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
   .row { display:flex; gap:8px; align-items:center; } .row > input, .row > select { flex:1; min-width:0; }
@@ -146,32 +156,21 @@
     </div>
   </header>
   <p class="small" id="webIntro" data-i18n="web.intro" hidden></p>
+  <div class="msg warn" id="slowBox" data-i18n="web.slow" hidden></div>
   <div id="notice"></div>
 
   <section class="card" id="c1">
-    <h2><span class="num">1</span> <span data-i18n="step1.title"></span></h2>
+    <h2><span class="num">1</span> <span data-i18n="step1.title"></span><span class="chg" data-i18n="nav.change"></span></h2>
+    <details class="help" id="helpBackup"><summary data-i18n="help.backup"></summary><ol><li data-i18n="help.b1"></li><li data-i18n="help.b2"></li><li data-i18n="help.b3"></li></ol></details>
     <div id="dropBackup" class="drop" data-i18n-html="step1.drop"></div>
     <label for="bpath" data-i18n="step1.folder"></label>
-    <div class="row"><input type="text" id="bpath" dir="ltr" placeholder="/path/to/SignalBackups" spellcheck="false"><button id="bBrowse" hidden data-i18n="browse"></button></div>
+    <div class="row"><input type="text" id="bpath" dir="ltr" placeholder="/path/to/SignalBackups" spellcheck="false"><button id="bBrowse" hidden data-i18n="browse"></button><button id="bZip" type="button" hidden data-i18n="step1.zip"></button></div>
     <div id="bPicked" class="small"></div>
     <label for="bkey" data-i18n="step1.key"></label>
     <div class="row"><input type="text" id="bkey" class="secret" dir="ltr" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-bwignore><button id="bShow" type="button"></button></div>
     <p class="small" data-i18n="step1.keyNote"></p>
     <div class="row" style="margin-top:8px"><button class="primary" id="bOpen" data-i18n="step1.open"></button><span id="bStatus" class="small"></span></div>
     <div id="bMsg"></div>
-  </section>
-
-  <section class="card off" id="cM">
-    <h2 data-i18n="merge.title"></h2>
-    <p class="small" data-i18n="merge.intro"></p>
-    <div id="mergeList"></div>
-    <details id="mergeManual"><summary data-i18n="merge.manualTitle"></summary>
-      <input type="search" id="mgQ" dir="auto" autocomplete="off" spellcheck="false" data-i18n-ph="card.search" style="margin-top:8px">
-      <label for="mgInto" data-i18n="merge.pickInto"></label><select id="mgInto"></select>
-      <label for="mgFrom" data-i18n="merge.pickFrom"></label><select id="mgFrom"></select>
-      <div class="row" style="margin-top:8px"><button id="mgAdd" data-i18n="merge.add"></button></div>
-    </details>
-    <p class="small" data-i18n="merge.note"></p>
   </section>
 
   <section class="card off" id="cD" hidden>
@@ -194,23 +193,14 @@
   </section>
 
   <section class="card off" id="c2">
-    <h2><span class="num">2</span> <span data-i18n="step2.title"></span></h2>
+    <h2><span class="num">2</span> <span data-i18n="step2.title"></span><span class="chg" data-i18n="nav.change"></span></h2>
+    <details class="help" id="helpChat"><summary data-i18n="help.chat"></summary><p data-i18n-html="help.wa"></p><p data-i18n-html="help.tg"></p><p data-i18n-html="help.threema"></p></details>
     <div id="dropExp" class="drop" data-i18n="step2.drop"></div>
     <div class="row" style="margin-top:8px" id="expBtns" hidden><button id="eAddZip" data-i18n="step2.addZip"></button><button id="eAddDir" data-i18n="step2.addDir"></button></div>
     <div id="eMsg"></div>
     <div id="bigMsg"></div>
     <div id="list"></div>
-    <details><summary data-i18n="options"></summary>
-      <div class="grid2">
-        <div><label for="stk" data-i18n="stickers"></label><select id="stk"><option value="sticker" data-i18n="stickers.signal"></option><option value="image" data-i18n="stickers.image"></option></select></div>
-      </div>
-      <p class="small" data-i18n="options.note"></p>
-    </details>
-  </section>
-
-  <section class="card off" id="c3">
-    <h2><span class="num">3</span> <span data-i18n="step3.title"></span></h2>
-    <details id="contentBox" open><summary data-i18n="filter.title"></summary>
+    <details id="contentBox"><summary data-i18n="filter.title"></summary>
       <div class="kinds">
         <label class="check"><input type="checkbox" id="ct-text" checked><span data-i18n="filter.text"></span></label>
         <label class="check"><input type="checkbox" id="ct-calls" checked><span data-i18n="filter.calls"></span></label>
@@ -222,8 +212,35 @@
       </div>
       <p class="small" data-i18n="filter.note"></p>
     </details>
+    <details><summary data-i18n="options"></summary>
+      <div class="grid2">
+        <div><label for="stk" data-i18n="stickers"></label><select id="stk"><option value="sticker" data-i18n="stickers.signal"></option><option value="image" data-i18n="stickers.image"></option></select></div>
+      </div>
+      <p class="small" data-i18n="options.note"></p>
+    </details>
+  </section>
+
+  <section class="card off" id="cM">
+    <details id="mergeBox"><summary><b data-i18n="merge.title"></b></summary>
+    <p class="small" data-i18n="merge.intro"></p>
+    <div id="mergeList"></div>
+    <details id="mergeManual"><summary data-i18n="merge.manualTitle"></summary>
+      <input type="search" id="mgQ" dir="auto" autocomplete="off" spellcheck="false" data-i18n-ph="card.search" style="margin-top:8px">
+      <label for="mgInto" data-i18n="merge.pickInto"></label><select id="mgInto"></select>
+      <label for="mgFrom" data-i18n="merge.pickFrom"></label><select id="mgFrom"></select>
+      <div class="row" style="margin-top:8px"><button id="mgAdd" data-i18n="merge.add"></button></div>
+    </details>
+    <p class="small" data-i18n="merge.note"></p>
+    </details>
+  </section>
+
+  <div id="navNext" hidden><button type="button" class="primary" id="bNext" data-i18n="nav.next" disabled></button></div>
+
+  <section class="card off" id="c3">
+    <h2><span class="num">3</span> <span data-i18n="step3.title"></span><span class="chg" data-i18n="nav.change"></span></h2>
     <label for="opath" data-i18n="step3.out"></label>
     <div class="row"><input type="text" id="opath" dir="ltr" placeholder="/path/to/new-folder" spellcheck="false"><button id="oBrowse" hidden data-i18n="browse"></button></div>
+    <div id="voiceBox"></div>
     <div id="sum" class="small" style="margin-top:8px"></div>
     <div class="row" style="margin-top:10px"><button class="primary" id="go" disabled data-i18n="step3.create"></button><span id="gStatus" class="small"></span></div>
     <div id="gMsg"></div>
@@ -271,7 +288,7 @@ const isHidden = (el) => (MASKABLE ? !el.classList.contains('shown') : el.type =
 const setHidden = (el, hide) => { if (MASKABLE) el.classList.toggle('shown', !hide); else el.type = hide ? 'password' : 'text'; };
 if (!MASKABLE) $('bkey').type = 'password';
 const { LANGS, T } = globalThis.I18N;
-const S = { backup: null, merges: [], removals: new Set(), rekey: { on: false, key: '' }, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
+const S = { step: 1, backup: null, merges: [], removals: new Set(), rekey: { on: false, key: '' }, items: [], planNo: 0, planTimer: 0, busy: false, tz: '', lang: 'en', result: null, lockedWhy: null };
 const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 // ---------- language ----------
@@ -560,7 +577,7 @@ function paintPriv() {
     for (const el of [$('privScrL'), $('privScrMem').closest('label'), $('privScrEnc').closest('label'), $('privFolderRow'), $('privVoice').closest('label'), $('privVoiceNote')]) el.hidden = true;
   }
   $('privVoiceT').textContent = t('priv.voice'); $('privVoice').checked = !!PRIV.convertVoice;
-  $('privVoiceNote').textContent = !PRIV.convertVoice ? t('priv.voiceOff') : PRIV.voiceTemp === 'ram' ? t('priv.voiceRam') : t('priv.voiceDisk', { where: PRIV.voiceTemp === 'chosen' ? PRIV.scratchDir : t('priv.sysTemp') });
+  $('privVoiceNote').textContent = !PRIV.convertVoice ? t('priv.voiceOff') : PRIV.voiceTemp === 'none' ? t('priv.voiceBuiltin') : PRIV.voiceTemp === 'ram' ? t('priv.voiceRam') : t('priv.voiceDisk', { where: PRIV.voiceTemp === 'chosen' ? PRIV.scratchDir : t('priv.sysTemp') });
 }
 async function setPriv(patch) {
   try { PRIV = { ...PRIV, ...(await api('/api/privacy/set', patch)) }; PRIV = { ...PRIV, ...(await api('/api/privacy')) }; box($('privMsg')); }
@@ -582,7 +599,7 @@ $('privLock').onclick = async () => { try { await api('/api/lock'); } catch { /*
 function onLocked(why) {
   clearTimeout(S.planTimer); S.planNo++; // a preview that is still planned or running must not use the wiped backup
   S.backup = null; S.items = []; S.merges = []; S.removals = new Set(); S.rekey = { on: false, key: '' }; S.result = null; S.lockedWhy = why;
-  $('bkey').value = ''; setHidden($('bkey'), true); $('c1').classList.remove('done'); $('c2').classList.add('off');
+  $('bkey').value = ''; setHidden($('bkey'), true); $('c1').classList.remove('done'); $('c2').classList.add('off'); showStep(1, false);
   box($('bMsg')); box($('eMsg')); box($('gMsg')); box($('gStatus')); box($('bigMsg'));
   paintNotice(); render(); updatePreview();
 }
@@ -618,11 +635,8 @@ dropZone($('dropBackup'), async (files, entries) => {
   if (WEB) {
     try {
       if (entries[0]?.isDirectory) setPicked(await SCI_WEB.dropFolder(entries[0], 'backup'), 'backup');
-      else if (files[0] && /\.zip$/i.test(files[0].name)) {
-        const r = await fetch('/api/upload?name=' + encodeURIComponent(files[0].name), { method: 'POST', headers: { 'x-requested-with': 'sci' }, body: files[0] });
-        const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error), j);
-        setPicked({ path: j.path, label: { name: files[0].name, files: 1 } }, 'backup');
-      } else box($('bMsg'), () => note('warn', t('web.dropWhat')));
+      else if (files[0] && /\.zip$/i.test(files[0].name)) setPicked(await SCI_WEB.zipBackup(files[0]), 'backup');
+      else box($('bMsg'), () => note('warn', t('web.dropWhat')));
     } catch (e) { box($('bMsg'), () => note('bad', errText(e))); }
     return;
   }
@@ -652,8 +666,9 @@ dropZone($('dropExp'), async (files, entries) => {
 
 // ---------- step 1: backup ----------
 if (PICKER) { for (const id of ['bBrowse', 'oBrowse']) $(id).hidden = false; $('expBtns').hidden = false; }
-async function pick(kind, input) { try { const r = await api('/api/pick', { kind }); if (r.path) { input.value = r.path; if (WEB) setPicked(r, kind); } } catch (e) { box($('bMsg'), () => note('bad', errText(e))); } }
+async function pick(kind, input) { try { const r = await api('/api/pick', { kind }); if (r.path) { input.value = r.path; if (WEB) setPicked(r, kind === 'backupZip' ? 'backup' : kind); updatePreview(); } } catch (e) { box($('bMsg'), () => note('bad', errText(e))); } }
 $('bBrowse').onclick = () => pick('backup', $('bpath'));
+$('bZip').onclick = () => pick('backupZip', $('bpath'));
 $('oBrowse').onclick = () => pick('out', $('opath'));
 $('bShow').onclick = () => { const k = $('bkey'); setHidden(k, !isHidden(k)); $('bShow').textContent = t(isHidden(k) ? 'step1.show' : 'step1.hide'); };
 $('bOpen').onclick = async () => {
@@ -665,8 +680,8 @@ $('bOpen').onclick = async () => {
     box($('bMsg'), () => note('ok', t('step1.opened', { snapshot: r.snapshot, chats: n, groups })));
     S.merges = (r.mergeSuggestions ?? []).map((m) => ({ from: String(m.from), into: String(m.into), reason: m.reason, on: false }));
     for (const v of r.exports) { const it = S.items.find((i) => i.id === v.id); if (it) { it.suggestion = v.suggestion; applyDefault(it); } }
-    render(); schedulePlan();
-  } catch (e) { S.backup = null; $('c1').classList.remove('done'); box($('bMsg'), () => note('bad', errText(e))); }
+    render(); schedulePlan(); $('mergeBox').open = S.merges.length > 0; showStep(2);
+  } catch (e) { S.backup = null; $('c1').classList.remove('done'); $('c2').classList.add('off'); box($('bMsg'), () => note('bad', errText(e))); paintSteps(); }
   box($('bStatus')); $('bOpen').disabled = false;
 };
 
@@ -812,7 +827,7 @@ function render() {
     c.append(h('div', { class: 'head' },
       h('input', { type: 'checkbox', checked: it.include, title: t('card.include'), onchange: (e) => { it.include = e.target.checked; render(); schedulePlan(); } }),
       h('div', { class: 'grow' }, h('div', { class: 'title', dir: 'auto' }, visible(it.title), it.isGroup ? h('span', { class: 'badge strong' }, t('card.group')) : null),
-        h('div', { class: 'meta' }, `${it.source} · ${counts} · ${fmtDate(it.firstTs)} – ${fmtDate(it.lastTs)}`)),
+        h('div', { class: 'meta' }, `${({ whatsapp: 'WhatsApp', telegram: 'Telegram', threema: 'Threema' })[it.source] ?? it.source} · ${counts} · ${fmtDate(it.firstTs)} – ${fmtDate(it.lastTs)}`)),
       h('button', { class: 'link', onclick: async () => { await api('/api/exports/remove', { id: it.id }); S.items = S.items.filter((x) => x !== it); render(); schedulePlan(); } }, t('card.remove'))));
     if (it.include) {
       const meSel = h('select', { onchange: async (e) => {
@@ -975,7 +990,26 @@ function schedulePlan() {
 /** What the debug tools add to a request: the chats to remove and the new key. */
 const editsOf = () => ({ removals: [...S.removals], rekey: S.rekey.on ? S.rekey.key : undefined });
 const jobReady = (j) => j.me && !j.unmapped?.length && (j.target.mode === 'existing' ? j.target.chatId : j.target.name?.trim() && j.target.phone?.trim());
+// Voice messages that this device cannot convert by itself: say so, and in the desktop app offer the add-on.
+function paintVoice() {
+  const n = S.items.reduce((a, it) => a + (it.include ? it.voices ?? 0 : 0), 0), v = S.voice;
+  if (!n || !v || v.canConvert || !PRIV.convertVoice) return box($('voiceBox'), v?.installed ? () => note('ok', t('voice.ready')) : null);
+  box($('voiceBox'), () => {
+    if (!v.install) return note('warn', t('voice.none', { n }) + (WEB ? ' ' + t('voice.browser') : ''));
+    const msg = note('warn', t('voice.need', { n }));
+    const button = h('button', { type: 'button', id: 'voiceInstall', onclick: async () => {
+      button.disabled = true; state.replaceChildren(spin(t('voice.installing')));
+      try { await api('/api/voice/install', {}); S.voice = { canConvert: true, installed: true }; paintVoice(); }
+      catch (e) { button.disabled = false; state.replaceChildren(h('span', { class: 'bad' }, errText(e))); }
+    } }, t('voice.install', { mb: v.install.mb }));
+    const state = h('span', { class: 'small' });
+    msg.append(h('div', { class: 'row', style: 'margin-top:8px' }, button, state), h('div', { class: 'small', style: 'margin-top:6px' }, t('voice.info', { license: v.install.license }) + ' ', h('a', { href: v.install.source, target: '_blank', rel: 'noreferrer' }, 'github.com/eugeneware/ffmpeg-static')));
+    return msg;
+  });
+}
+
 function updatePreview() {
+  paintVoice();
   const jobs = jobsOf(), ms = mergesOn(); const edits = editsCount(); let ok = (jobs.length > 0 || ms.length > 0 || edits > 0) && !!S.backup && !S.items.some((i) => i.needsPassword), newTotal = 0, updTotal = 0;
   const byId = new Map();
   if (S.plan?.r) S.plan.jobs.forEach((j, n) => byId.set(j.id, S.plan.r.results[n]));
@@ -1020,6 +1054,7 @@ function updatePreview() {
     ? [S.plan?.error ? h('span', { class: 'bad' }, errText(S.plan.error)) : !S.plan?.r ? spin(t('pv.checking')) : rm?.ok === false ? h('span', { class: 'bad' }, errText(rm)) : h('span', {}, `${S.removals.size} chat(s) will be removed: ${rm?.messages ?? 0} messages and ${rm?.media ?? 0} media files (only those no other chat uses).`)]
     : []));
   $('c3').classList.toggle('off', !S.backup || !(jobs.length || ms.length || edits));
+  paintSteps();
   $('sum').textContent = jobs.length || ms.length || edits
     ? [jobs.length ? (ok ? t('step3.summary', { n: newTotal, k: jobs.length }) : t('step3.finish')) : null, ms.length ? t('step3.mergeCount', { k: ms.length }) : null,
       S.removals.size ? `${S.removals.size} chat(s) removed.` : null, S.rekey.on ? 'New recovery key.' : null].filter(Boolean).join(' ')
@@ -1071,8 +1106,8 @@ function resultNode(r) {
         h('div', { class: 'row', style: 'margin-top:4px' }, h('code', { dir: 'ltr', style: 'word-break:break-all' }, keyShown(S.rekey.key)), (() => { const m = h('span', { class: 'small' }); return h('span', {}, h('button', { type: 'button', onclick: () => copyText(S.rekey.key, m) }, 'Copy'), ' ', m); })()))] : []),
       h('div', { class: 'small', style: 'margin-top:8px' }, t('step3.integrity', { a: r.verification.checkedAttachments, p: r.verification.problems.length, m: r.newMedia })),
       ...(WEB ? [] : [h('div', { style: 'margin-top:8px' }, t('step3.output') + ' ', h('code', { dir: 'ltr' }, r.outSnapshot))]),
-      h('div', { class: 'small', style: 'margin-top:6px' }, t(WEB ? 'web.restore' : 'step3.restore')),
-      ...(WEB ? [saveBox()] : []));
+      ...(WEB ? [saveBox()] : []), // the download first, then what to do with it
+      h('div', { class: 'small', style: 'margin-top:8px' }, t(WEB ? 'web.restore' : 'step3.restore')));
     if (r.warnings?.length) out.append(h('ul', { class: 'res', dir: 'auto' }, r.warnings.map((w) => h('li', {}, w))));
   }
   return out;
@@ -1086,6 +1121,22 @@ $('go').onclick = async () => {
   S.busy = false; box($('gStatus')); updatePreview();
 };
 
+// ---------- guided steps ----------
+const STEPS = { c1: 1, c2: 2, c3: 3 };
+function paintSteps() {
+  for (const [id, n] of Object.entries(STEPS)) { $(id).classList.toggle('shut', S.step !== n); $(id).classList.toggle('past', n < S.step); }
+  $('cM').hidden = !(S.step === 2 && S.backup);
+  $('navNext').hidden = !(S.step === 2 && S.backup);
+  $('bNext').disabled = $('c3').classList.contains('off');
+}
+function showStep(n, scroll = true) {
+  S.step = n; paintSteps();
+  if (scroll) $('c' + n).scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+for (const [id, n] of Object.entries(STEPS)) $(id).querySelector('h2').addEventListener('click', () => { if (S.step !== n && !$(id).classList.contains('off')) showStep(n); });
+$('bNext').onclick = () => showStep(3);
+paintSteps();
+
 // ---------- start ----------
 (async () => {
   let prefs = {}; try { prefs = await api('/api/prefs'); } catch { /* no saved settings */ }
@@ -1093,12 +1144,13 @@ $('go').onclick = async () => {
   S.lang = T[prefs.lang] ? prefs.lang : detectLang();
   if (WEB) { // the browser version has no folders to type in: the chosen folder is shown by name
     $('webIntro').hidden = false; $('opath').value = '/out';
-    $('bpath').hidden = true; $('bBrowse').hidden = false; $('oBrowse').closest('.row').hidden = true; // the folder to save to is chosen at the end
+    $('bpath').hidden = true; $('bBrowse').hidden = false; $('bZip').hidden = false; $('slowBox').hidden = !SCI_WEB.noAccelerator; $('oBrowse').closest('.row').hidden = true; // the folder to save to is chosen at the end
     document.querySelector('label[for=bpath]').dataset.i18n = 'web.step1.folder';
     document.querySelector('label[for=opath]').dataset.i18n = 'web.step3.out';
   }
   buildLangList(); applyStatic();
   await loadPriv();
+  api('/api/voice').then((v) => { S.voice = v; updatePreview(); }).catch(() => {});
   setInterval(pollStatus, 10_000);
 })();
 </script>

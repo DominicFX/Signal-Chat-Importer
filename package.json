@@ -1,12 +1,13 @@
 {
   "name": "signal-chat-importer",
-  "version": "1.0.2",
-  "description": "Move chats from other messengers (WhatsApp, more to come) into a local Signal backup",
+  "version": "1.4.0",
+  "description": "Import chats from other messengers (WhatsApp, Telegram, more to come) into a local Signal backup.",
   "type": "module",
   "private": true,
   "scripts": {
     "test": "node --test --import ./test/setup.mjs",
-    "start": "electron .",
+    "start": "node scripts/build-desktop.mjs && electron .",
+    "dist": "node scripts/build-desktop.mjs && electron-builder --publish never",
     "ui": "node src/server.js",
     "cli": "node src/cli.js",
     "build:web": "node scripts/build-web.mjs"
@@ -14,15 +15,18 @@
   "license": "MIT",
   "author": "Dominic M. Müller",
   "main": "electron/main.js",
+  "dependencies": {
+    "jpeg-js": "0.4.4"
+  },
   "devDependencies": {
     "@noble/ciphers": "2.5.0",
     "@noble/hashes": "2.5.0",
     "@signalapp/libsignal-client": "0.109.3",
     "buffer": "6.0.3",
     "electron": "45.7.0",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
-    "fflate": "0.8.4",
-    "jpeg-js": "0.4.4"
+    "fflate": "0.8.4"
   },
   "optionalDependencies": {
     "ffmpeg-static": "5.3.0"
@@ -38,5 +42,50 @@
   ],
   "engines": {
     "node": ">=22.2"
+  },
+  "build": {
+    "appId": "io.github.dominicfx.signalchatimporter",
+    "productName": "Signal Chat Importer",
+    "directories": {
+      "output": "dist-app"
+    },
+    "files": [
+      "electron/**",
+      "!electron/codec-entry.js",
+      "src/**",
+      "ui/**",
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md",
+      "!**/node_modules/**",
+      "node_modules/jpeg-js/**"
+    ],
+    "npmRebuild": false,
+    "artifactName": "Signal-Chat-Importer-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.utilities"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    },
+    "publish": null
   }
 }

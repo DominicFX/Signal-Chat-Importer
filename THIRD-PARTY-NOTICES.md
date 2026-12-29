@@ -9,6 +9,7 @@ Not part of the program and not covered by this license:
   bundled, not loaded by the program and not shipped.
 - `ffmpeg-static` (GPL-3.0-or-later) is an *optional* dependency that downloads a separate ffmpeg program for converting voice
   messages. It runs as its own process and is not linked into this program. If you redistribute it, its license applies.
+  The downloadable apps do **not** contain it. Where an app needs it, the user can have it downloaded from its publisher.
 - Electron (MIT) and its bundled components have their own notices; keep them if you redistribute Electron builds.
 
 ---

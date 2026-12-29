@@ -3,7 +3,8 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
-import { cbc, ctr } from '@noble/ciphers/aes.js';
+import { sha1 } from '@noble/hashes/legacy.js';
+import { cbc, ctr, ecb } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
 
 const wrap = (u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -24,6 +25,8 @@ export function timingSafeEqual(a, b) {
 }
 
 const needSha256 = (alg) => { if (alg !== 'sha256') throw new Error(`Hash not available in the browser build: ${alg}`); };
+// SHA-1 only for HMAC and PBKDF2: the password-protected ZIP format of Threema's export is built on it
+const macHash = (alg) => { if (alg === 'sha1') return sha1; needSha256(alg); return sha256; };
 
 export function createHash(alg) {
   needSha256(alg);
@@ -32,14 +35,12 @@ export function createHash(alg) {
 }
 
 export function createHmac(alg, key) {
-  needSha256(alg);
-  const h = hmac.create(sha256, toBytes(key));
+  const h = hmac.create(macHash(alg), toBytes(key));
   return { update(d, enc) { h.update(toBytes(d, enc)); return this; }, digest(enc) { return finish(h.digest(), enc); } };
 }
 
 export function pbkdf2Sync(password, salt, iterations, keylen, digest) {
-  needSha256(digest);
-  return wrap(pbkdf2(sha256, toBytes(password), toBytes(salt), { c: iterations, dkLen: keylen }));
+  return wrap(pbkdf2(macHash(digest), toBytes(password), toBytes(salt), { c: iterations, dkLen: keylen }));
 }
 
 /**
@@ -88,6 +89,10 @@ class Stream {
 }
 
 function make(alg, key, iv, decrypt) {
+  if (/^aes-(128|192|256)-ecb$/.test(alg)) { // whole blocks only, no padding (it is the key stream of the ZIP decryption)
+    const c = ecb(new Uint8Array(toBytes(key)), { disablePadding: true });
+    return { setAutoPadding() { return this; }, update(d) { const data = new Uint8Array(toBytes(d)); return wrap(decrypt ? c.decrypt(data) : c.encrypt(data)); }, final: () => Buffer.alloc(0) };
+  }
   if (alg === 'aes-256-cbc') return new CbcStream(key, iv, decrypt);
   if (alg === 'aes-256-ctr') { const c = ctr(toBytes(key), toBytes(iv)); return new Stream((d) => (decrypt ? c.decrypt(d) : c.encrypt(d))); }
   throw new Error(`Cipher not available in the browser build: ${alg}`);

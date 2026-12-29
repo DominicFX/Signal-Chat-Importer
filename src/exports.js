@@ -4,7 +4,7 @@ import { findPhones, titleFromFileName } from './matching.js';
 
 /** Load an export with the given settings and summarize it. `loaded` is kept so it need not be parsed again. */
 export function describeExport(source, dir, fileName, { me = null, timeZone = 'Europe/Berlin', password = null } = {}) {
-  const loaded = source.load(dir, { me, timeZone, password });
+  const loaded = source.load(dir, { me, timeZone, password, fileName: path.basename(fileName) });
   const counts = {};
   let first = Infinity, last = -Infinity;
   for (const m of loaded.messages) {
@@ -25,6 +25,7 @@ export function describeExport(source, dir, fileName, { me = null, timeZone = 'E
       senders: loaded.senders,
       me: loaded.me,
       counts,
+      voices: loaded.messages.filter((m) => m.kind === 'attachment' && m.file && (m.voice ?? /-AUDIO-/.test(m.file))).length,
       firstTs: Number.isFinite(first) ? first : null,
       lastTs: Number.isFinite(last) ? last : null,
       warnings: loaded.warnings,

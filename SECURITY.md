@@ -49,12 +49,16 @@ window. Other programs on your computer can reach a local port, so it is locked 
   (protects against DNS rebinding).
 - Strict Content-Security-Policy with a per-response nonce (no `unsafe-inline` scripts), `nosniff`, no referrer,
   no framing, `no-store`. JSON bodies are limited to 2 MiB and uploads to a fixed maximum size.
-- The program makes **no network requests** while it runs. (Installing dependencies does: see below.)
+- The program makes **no network requests** while it runs, with one exception that only happens when you click it: where
+  the system cannot convert voice messages (the Linux app), **Install add-on** downloads ffmpeg from the publisher of
+  `ffmpeg-static` on github.com. Only the exact files whose SHA-256 is written into `src/voice-tool.js` are accepted. Nothing
+  about your data is sent. (Installing dependencies from source also uses the network: see below.)
 
 The Electron window is additionally sandboxed: no Node.js in the page, context isolation, a private in-memory session,
 all permission requests denied, navigation to anything but the local page blocked, all other requests cancelled.
-The window was started and used on macOS (Apple Silicon) with invented data. The hardening itself (sandbox, blocked navigation and
-permissions) was not tested beyond that; please report problems.
+Window, dialogs, drag and drop and these blocks are tried automatically on Linux; on macOS the window was started and used
+with invented data. On some Linux systems (for example recent Ubuntu) the AppImage cannot use Chromium's sandbox and then
+starts without it. Voice messages are decoded and encoded in a second, invisible window with the same restrictions.
 
 ## The browser version
 
@@ -87,6 +91,14 @@ removed, the program is locked or closed. The export is decrypted part by part w
 authenticated before use (a changed or missing part is reported as damage), and no decrypted file is written to disk
 by this program. A password you type is only as private as your computer: see "What it does not protect against".
 
+## Password-protected Threema exports
+
+A Threema export is a ZIP whose files are each encrypted with AES under the password you chose (the WinZip format, with a
+signature per file that is checked before the content is used). The password is typed like the Telegram one. Unlike there,
+it has to stay in memory while the export is open, because every file has its own key; it is overwritten when the card is
+removed, the program is locked or closed. No decrypted copy is written to disk by this program. The strength of that
+format depends on your password: a short one can be guessed by someone who gets the file.
+
 ## Untrusted input
 
 Export files come from outside, so the ZIP reader is strict: names that would leave the export folder (`../`, absolute
@@ -97,10 +109,9 @@ load anything or follow links.
 
 ## Dependencies and installation
 
-- The program has no runtime dependency except the optional `ffmpeg-static`. `@signalapp/libsignal-client` is a development
-  dependency of the automated tests only. `npm audit` may report advisories for packages that libsignal's *type
-  definitions* depend on (`@signalapp/types` with `zod`, `uuid`, `semver`); they are not loaded at runtime and are not
-  shipped.
+- The program's only libraries at run time are `jpeg-js` (preview pictures) and, from source, the optional `ffmpeg-static`;
+  the downloadable apps do not contain ffmpeg. `@signalapp/libsignal-client` is a development dependency of the automated
+  tests only. `npm audit` may report advisories for packages of the build and test tools; they are not shipped.
 - Electron and ffmpeg-static are pinned to exact versions, and `package-lock.json` pins every package with its hash.
   `ffmpeg-static` downloads a binary in its install script. If you prefer not to run that, install with
   `npm ci --ignore-scripts` and put your own `ffmpeg` on the `PATH` (or set `FFMPEG_PATH`); without ffmpeg voice

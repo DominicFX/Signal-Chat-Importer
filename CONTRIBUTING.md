@@ -1,5 +1,7 @@
 # Report a problem or an export that is not supported
 
+Which samples and tests are needed most is listed in [HELP-WANTED.md](HELP-WANTED.md).
+
 No programming needed:
 
 1. Open the importer and, at the bottom, **"Export not recognized, or something not working?"**.

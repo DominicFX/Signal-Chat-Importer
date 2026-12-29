@@ -118,7 +118,7 @@ export async function runJobs(o) {
     results.push(res);
     try {
       const tLoad = clock(), mLoad = readMark();
-      const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null, password: job.password ?? null });
+      const loaded = job.loaded ?? job.source.load(job.exportDir, { timeZone: job.timeZone ?? 'Europe/Berlin', me: job.me ?? null, password: job.password ?? null, fileName: job.fileName });
       lap(`job ${results.length}: reading the export`, tLoad, mLoad);
       log(`job ${results.length}/${o.jobs.length}: export read, ${loaded.messages.length} messages`);
       if (dbg) {
@@ -338,7 +338,7 @@ export async function runJobs(o) {
 export async function importChat(o) {
   const r = await runJobs({
     snapshotDir: o.snapshotDir, key: o.key, outDir: o.outDir, convertVoice: o.convertVoice, scratchDir: o.scratchDir,
-    jobs: [{ label: 'chat', exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, content: o.content, update: o.update, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
+    jobs: [{ label: 'chat', fileName: o.fileName, exportDir: o.exportDir, source: o.source, me: o.me, timeZone: o.timeZone, stickers: o.stickers, content: o.content, update: o.update, password: o.password, target: { mode: 'existing', chatId: o.chatId } }],
   });
   if (r.results[0].error) throw new Error(r.results[0].error);
   return { source: o.source.id, stats: r.results[0].stats, validation: r.validation, verification: r.verification, warnings: r.warnings, outSnapshot: r.outSnapshot, linkedMedia: r.linkedMedia, newMedia: r.newMedia };

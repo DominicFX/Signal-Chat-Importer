@@ -62,16 +62,29 @@ export const LOCALES = {
 
 export const clean = (s) => s.replace(INVISIBLE, '');
 
+// Making a formatter is expensive (measured: it was half of the computing time of a large import when one was made per time), and
+// a chat asks for the same days again and again. So there is one formatter per time zone, and an offset is remembered for its
+// quarter of an hour: clocks are only ever changed on a quarter hour.
+const formatters = new Map(), offsets = new Map();
+
 /** Offset (ms) of time zone `tz` relative to UTC at a given UTC instant. */
 function tzOffsetMs(utcMs, tz) {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const key = `${tz} ${Math.floor(utcMs / 900_000)}`;
+  let off = offsets.get(key);
+  if (off !== undefined) return off;
+  let format = formatters.get(tz);
+  if (!format) formatters.set(tz, format = new Intl.DateTimeFormat('en-US', {
     timeZone: tz, hourCycle: 'h23',
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
-  }).formatToParts(new Date(utcMs));
+  }));
+  const parts = format.formatToParts(new Date(utcMs));
   const g = (t) => Number(parts.find((p) => p.type === t).value);
   const asUtc = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second'));
-  return asUtc - Math.floor(utcMs / 1000) * 1000;
+  off = asUtc - Math.floor(utcMs / 1000) * 1000;
+  if (offsets.size > 100_000) offsets.clear();
+  offsets.set(key, off);
+  return off;
 }
 
 /** Local wall-clock time in `tz` -> Unix milliseconds. */

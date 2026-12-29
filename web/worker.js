@@ -7,6 +7,7 @@
 import { createApi } from '../src/api.js';
 import { __vfs, rmSync, mkdirSync } from 'node:fs';
 import { zipParts, writeToDirectory } from './zipwriter.js';
+import { ZipFS } from '../src/zipfs.js';
 import { opusToM4a, webCodecsVoiceSupported } from '../src/voice.js';
 let voiceSupported = null;
 const voiceSupport = () => (voiceSupported ??= webCodecsVoiceSupported());
@@ -16,6 +17,7 @@ const BACKUP = '/backup', EXPORTS = '/exports', OUT = '/out';
 const api = createApi({
   convertVoice: true,                  // no ffmpeg in the browser: the browser's own audio codecs (WebCodecs) convert Ogg/Opus to AAC, where it has an AAC encoder
   voiceConverter: (bytes) => voiceSupport().then((ok) => (ok ? opusToM4a(bytes) : null)),
+  voiceSupport,
   light: true,                         // Signal's own validator is native code; every new attachment is verified instead
   maxUploadBytes: 3 * 1024 ** 3,
   idleMinutes: 15,
@@ -61,6 +63,26 @@ const mustLoad = (rel) => {
 const clean = (rel) => String(rel).split('/').filter((s) => s && s !== '.' && s !== '..').join('/');
 
 let exportNo = 0;
+let zipNo = 0;
+
+/**
+ * A backup packed into a ZIP (on a phone this is often the only way to hand a folder to the browser). It is not unpacked into
+ * memory: a file that was stored without compression stays where it is, inside the chosen ZIP, and a compressed one is handed
+ * to the browser's own file store as soon as it is unpacked.
+ */
+function mountZip(file) {
+  const zip = ZipFS.fromSource(blobSource(file)), base = `${BACKUP}/zip-${++zipNo}`;
+  const names = zip.names();
+  if (!names.length) throw new Error('The folder is empty.');
+  for (const name of names) {
+    const rel = clean(name); if (!rel) continue;
+    const at = `${base}/${rel}`, stored = mustLoad(rel) ? null : zip.storedRange(name);
+    if (stored) __vfs.putBlob(at, file.slice(stored.offset, stored.offset + stored.length));
+    else if (mustLoad(rel)) __vfs.putBytes(at, new Uint8Array(zip.read(name)));
+    else __vfs.putBlob(at, new Blob([zip.read(name)]));
+  }
+  return { path: base };
+}
 
 const ops = {
   /** Calls one API route and returns its JSON text (so BigInt values survive). */
@@ -89,6 +111,7 @@ const ops = {
   /** Puts the files of a chosen folder into the virtual file system and returns the folder's path there. */
   async mount({ kind, files }) {
     if (!files.length) throw new Error('The folder is empty.');
+    if (kind === 'backup' && files.length === 1 && /\.zip$/i.test(files[0].path)) return mountZip(files[0].file);
     const base = kind === 'backup' ? BACKUP : `${EXPORTS}/${++exportNo}`;
     let root = null;
     for (const { path: rel0, file } of files) {

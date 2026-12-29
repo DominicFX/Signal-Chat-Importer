@@ -26,7 +26,7 @@ function moveItem(item, from, into) {
  * @param {Buffer[]} frames   backup frames (not changed)
  * @param {object} summary    summarize(frames)
  * @param {{from: bigint, into: bigint}} m  chat ids: `from` is emptied and removed, `into` is kept
- * @returns {{frames: Buffer[], moved: number, duplicates: number, fromName: string, intoName: string}}
+ * @returns {{frames: Buffer[], moved: number, duplicates: number, shifted: number, fromName: string, intoName: string}}
  */
 export function mergeChats(frames, summary, { from, into }) {
   const A = summary.chats.find((c) => c.chatId === into), B = summary.chats.find((c) => c.chatId === from);
@@ -35,7 +35,16 @@ export function mergeChats(frames, summary, { from, into }) {
   if (A.recipient?.type !== 'contact' || B.recipient?.type !== 'contact') throw new UserError('mergeNeedContacts');
   const have = existingKeys(frames, A.chatId); // what the kept chat holds already (counted: two equal messages are two messages)
   const out = [];
-  let moved = 0, duplicates = 0;
+  let moved = 0, duplicates = 0, shifted = 0;
+  // Signal keeps one message per chat, sender and sent time: Android rebuilds a unique index for that after a restore, and the whole
+  // restore fails on a pair that differs. A moved message whose time is taken gets the next free millisecond.
+  const used = new Set();
+  for (const raw of frames.slice(1)) {
+    const top = parse(raw)[0];
+    if (top.f !== 4) continue;
+    const item = parse(top.v);
+    if (get(item, 1) === A.chatId) used.add(`${get(item, 2)}|${get(item, 3)}`);
+  }
   frames.forEach((raw, i) => {
     if (i === 0) return void out.push(raw); // header
     const top = parse(raw)[0];
@@ -50,7 +59,12 @@ export function mergeChats(frames, summary, { from, into }) {
       const left = have.get(key) ?? 0;
       if (left > 0) { have.set(key, left - 1); duplicates++; return; }
     }
-    out.push(moveItem(item, B, A)); moved++;
+    const author = get(item, 2) === B.recipientId ? A.recipientId : get(item, 2), sent = get(item, 3);
+    let free = sent;
+    while (used.has(`${author}|${free}`)) free++;
+    used.add(`${author}|${free}`);
+    if (free !== sent) shifted++;
+    out.push(moveItem(free === sent ? item : item.map((x) => (x.f === 3 && x.w === 0 ? { ...x, v: free } : x)), B, A)); moved++;
   });
-  return { frames: out, moved, duplicates, fromName: B.recipient.name, intoName: A.recipient.name };
+  return { frames: out, moved, duplicates, shifted, fromName: B.recipient.name, intoName: A.recipient.name };
 }

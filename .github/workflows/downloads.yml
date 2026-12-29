@@ -1,0 +1,68 @@
+# Builds the downloads for Windows, macOS and Linux, checks each on its own system and attaches them to the release.
+# Runs when a release is published, or by hand (Actions > Downloads > Run workflow; the files are then under "Artifacts").
+name: Downloads
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # to attach the files to the release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run dist
+      - name: Check the built app
+        if: runner.os != 'Linux'
+        run: node scripts/smoke.mjs
+      - name: Check the built app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          xvfb-run -a node scripts/smoke.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: downloads-${{ runner.os }}
+          path: |
+            dist-app/*.exe
+            dist-app/*.dmg
+            dist-app/*.AppImage
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          shopt -s nullglob
+          gh release upload "$TAG" dist-app/*.exe dist-app/*.dmg dist-app/*.AppImage --clobber
+
+  # The tests on all three systems. Separate from the downloads: a failing test is shown, the files are still built.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - run: npm test

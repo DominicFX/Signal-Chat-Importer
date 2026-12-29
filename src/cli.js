@@ -91,7 +91,7 @@ async function main() {
     if (prep.dir.encrypted) {
       for (let tries = 0; ; tries++) {
         password = await getExportPassword();
-        try { prep.source.load(prep.dir, { password }); break; } catch (e) {
+        try { prep.source.load(prep.dir, { password, fileName: path.basename(opt.export) }); break; } catch (e) {
           if (e.code !== 'exportPasswordWrong' || tries >= 2 || !process.stdin.isTTY || opt['export-password-file']) throw e;
           console.log(e.message);
         }
@@ -106,7 +106,7 @@ async function main() {
     }
     const r = await importChat({
       content, update: !!opt.update,
-      snapshotDir: snap, key, exportDir: prep.dir, source: prep.source, outDir: path.resolve(opt.out), chatId: BigInt(opt.chat),
+      snapshotDir: snap, key, exportDir: prep.dir, source: prep.source, fileName: path.basename(opt.export), outDir: path.resolve(opt.out), chatId: BigInt(opt.chat),
       me: opt.me === true ? undefined : opt.me, timeZone: opt.tz === true ? undefined : opt.tz, stickers: opt.stickers === true ? undefined : opt.stickers,
       password, convertVoice: !opt['no-voice'], scratchDir: opt['work-dir'] === undefined || opt['work-dir'] === true ? null : path.resolve(String(opt['work-dir'])),
     });

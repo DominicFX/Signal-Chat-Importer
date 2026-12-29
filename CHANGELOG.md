@@ -1,10 +1,5 @@
 # Changelog
 
-## 1.1.0
-
-- **Report for the developer**, on the normal page: choose any file that is not read or goes wrong, say what happened, and get one text that describes how the files are built - never what they say - together with warnings, device and log. Copy it, save it, or open a GitHub issue (issue form included). It replaces the error box that used to appear on the normal page; the debug page is unchanged.
-- The project is described as what it is: an importer for chats from other messengers (WhatsApp and Telegram today), not an iPhone tool. Which exports are tested is listed separately.
-
 ## 1.0.2
 
 - Easier to find: new README title and introduction, a FAQ and a short German section; a descriptive title and description for the importer page, a landing page with a short guide (English and German) and a sitemap.

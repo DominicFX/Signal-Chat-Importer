@@ -1,14 +1,10 @@
-# Signal Chat Importer - import chats from other messengers into Signal
+# Signal Chat Importer - import WhatsApp chats into Signal
 
-Signal has no built-in import from other messengers. This unofficial tool adds your chat history - today from
-**WhatsApp** and **Telegram**, with more sources to come - to a **local Signal backup**, which you then restore in
-Signal (8.30 or newer). Everything runs on your computer or in your browser - nothing is uploaded - and your original
-backup is never modified.
+Signal has no built-in WhatsApp import. This unofficial tool adds your WhatsApp chat history (iPhone export)
+to a **local Signal backup**, which you then restore in Signal (8.30 or newer). It also reads Telegram Desktop's
+HTML export. Everything runs on your computer or in your browser - nothing is uploaded - and your original backup is never modified.
 
-Which exports are tested is listed under [Sources](#sources). **Yours is not read, or something goes wrong?** The importer
-makes a [report without any chat content](CONTRIBUTING.md#report-a-problem-or-an-export-that-is-not-supported) - that is all it takes to add support.
-
-*Deutsch: Chats aus WhatsApp, Telegram und weiteren Messengern in Signal importieren - siehe [Kurz auf Deutsch](#kurz-auf-deutsch).*
+*Deutsch: WhatsApp-Chats in Signal importieren - siehe [Kurz auf Deutsch](#kurz-auf-deutsch).*
 
 > **Status: 1.0.** The result passed Signal's own validation routine (libsignal, used in the automated
 > tests only) and an independent cross-check of every attachment. A test backup with several imported chats (6,500+ messages, text in
@@ -95,18 +91,16 @@ What is different from the desktop version:
 
 ## FAQ
 
-**Can I transfer my WhatsApp or Telegram chat history to Signal?**
+**Can I transfer my WhatsApp chat history to Signal?**
 Not with Signal itself. With this tool you can, through a local Signal backup.
 
-**Is it only for WhatsApp, or only for iPhone?**
-No. It is meant for chats from any messenger, on any phone. What it can read today depends on which exports have been
-available to build and test it: see [Sources](#sources). WhatsApp exports from Android are not read yet. A report from the
-importer is how an export gets added.
+**Does it work with WhatsApp on Android?**
+Not at the moment: Android exports are untested and unsupported. The tested source is the German iPhone export.
 
 **Are photos, videos, voice messages and group chats included?**
 Yes. A group must already exist in Signal before you make the backup. Voice messages are converted so Signal can
 play them (the desktop version uses ffmpeg for this, the browser version the browser's own audio encoder where it has one).
-A WhatsApp export holds no replies or reactions, so those cannot be transferred from it.
+Replies and reactions are not part of a WhatsApp export and cannot be transferred.
 
 **Do I need to install something?**
 No. The [browser version](#browser-version) works on a computer and on a phone. The desktop version needs Node.js.
@@ -117,11 +111,10 @@ replaces the whole Signal state on that device. See [SECURITY.md](SECURITY.md).
 
 ## Kurz auf Deutsch
 
-Mit dem Signal Chat Importer kannst du **Chats aus anderen Messengern in Signal importieren** - heute aus WhatsApp und
-Telegram, weitere sollen folgen: Chat exportieren, lokale Signal-Sicherung öffnen, Chats zuordnen, neue Sicherung in
-Signal wiederherstellen. Alles läuft auf deinem Gerät, nichts wird hochgeladen. Das Projekt ist inoffiziell.
-**Dein Export wird nicht erkannt?** Unten im Importer erstellst du einen Bericht ohne Chat-Inhalte und schickst ihn
-als GitHub-Issue. Das Wiederherstellen ersetzt normalerweise den gesamten Signal-Stand auf dem Gerät.
+Mit dem Signal Chat Importer kannst du **WhatsApp-Chats in Signal importieren**: Chat auf dem iPhone exportieren
+(ZIP), lokale Signal-Sicherung öffnen, Chats zuordnen, neue Sicherung in Signal wiederherstellen. Alles läuft auf
+deinem Gerät, nichts wird hochgeladen. Das Projekt ist inoffiziell. Android-Exporte werden derzeit nicht
+unterstützt. Das Wiederherstellen ersetzt normalerweise den gesamten Signal-Stand auf dem Gerät.
 
 ## Sources
 
@@ -129,7 +122,6 @@ als GitHub-Issue. Das Wiederherstellen ersetzt normalerweise den gesamten Signal
 |---|---|
 | WhatsApp, iPhone export (ZIP with `_chat.txt`), **German** | works, tested with real exports |
 | WhatsApp, iPhone export, English | best-effort strings, **untested** - samples welcome |
-| WhatsApp, Android export | **not read yet** - a [report](CONTRIBUTING.md#report-a-problem-or-an-export-that-is-not-supported) is welcome |
 | Telegram Desktop, "Export chat history" as **HTML**, with or without the export password, German | reads real exports of a bot chat, a two-person chat (texts only) and a small group chat; **little tested** (see below) |
 | Telegram, other languages, JSON format | **untested** / not supported yet - samples welcome |
 | More | see [CONTRIBUTING.md](CONTRIBUTING.md) - a source is one small file |
@@ -255,10 +247,6 @@ place (nothing is unpacked to disk), the key only lives in memory, the output is
 and the privacy panel (shield button) can lock the program, set an idle timeout, switch voice conversion off or move
 the temporary files to an encrypted spool on a folder you choose. This cannot protect you from a computer that is
 already compromised. Read [SECURITY.md](SECURITY.md) for exactly what is and is not covered.
-
-The **report for the developer** is only made when you press the button, and nothing is sent by itself. It describes the chosen
-files without their content (see [CONTRIBUTING.md](CONTRIBUTING.md)); what you type into its text field is included as written.
-The replacing of personal data works by rules, not by understanding: read the report before you post it.
 
 ### Recovery key quirk
 

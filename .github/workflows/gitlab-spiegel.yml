@@ -1,0 +1,25 @@
+name: Nach GitLab spiegeln
+
+on: [push, delete, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency: gitlab-spiegel
+
+jobs:
+  spiegeln:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          KEY: ${{ secrets.GITLAB_SSH_KEY }}
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          # Hostschluessel laut https://docs.gitlab.com/user/gitlab_com/
+          echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts
+          git clone --bare "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" repo.git
+          git -C repo.git push --prune git@gitlab.com:DominicFX/Signal-Chat-Importer.git \
+            '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'

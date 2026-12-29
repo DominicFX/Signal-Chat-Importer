@@ -1,9 +1,10 @@
-# Signal Chat Importer
+# Signal Chat Importer - import WhatsApp chats into Signal
 
-Move chats from other messengers into a **local Signal backup**. Signal Chat Importer reads an export of your old chat
-(WhatsApp on iPhone, and Telegram Desktop's HTML export), inserts the messages and media into an existing Signal chat, and writes a new
-backup folder that you can restore in Signal (8.30 or newer). Everything runs on your computer - nothing is uploaded -
-and your original backup is never modified.
+Signal has no built-in WhatsApp import. This unofficial tool adds your WhatsApp chat history (iPhone export)
+to a **local Signal backup**, which you then restore in Signal (8.30 or newer). It also reads Telegram Desktop's
+HTML export. Everything runs on your computer or in your browser - nothing is uploaded - and your original backup is never modified.
+
+*Deutsch: WhatsApp-Chats in Signal importieren - siehe [Kurz auf Deutsch](#kurz-auf-deutsch).*
 
 > **Status: 1.0.** The result passed Signal's own validation routine (libsignal, used in the automated
 > tests only) and an independent cross-check of every attachment. A test backup with several imported chats (6,500+ messages, text in
@@ -87,6 +88,33 @@ What is different from the desktop version:
 - Tested: Chromium (Playwright, Linux) end to end. **Not tested:** Safari, Firefox, Windows/macOS browsers, mobile browsers, the
   real folder picker of Chrome/Edge (an in-page folder stood in for it). The largest run so far: a 29 MB backup plus a 131 MB export
   (6,400 messages, 311 media files) took about 20 seconds in headless Chromium and gave a valid 166 MB result; much larger backups are untested.
+
+## FAQ
+
+**Can I transfer my WhatsApp chat history to Signal?**
+Not with Signal itself. With this tool you can, through a local Signal backup.
+
+**Does it work with WhatsApp on Android?**
+Not at the moment: Android exports are untested and unsupported. The tested source is the German iPhone export.
+
+**Are photos, videos, voice messages and group chats included?**
+Yes. A group must already exist in Signal before you make the backup. Voice messages are converted so Signal can
+play them (the desktop version uses ffmpeg for this, the browser version the browser's own audio encoder where it has one).
+Replies and reactions are not part of a WhatsApp export and cannot be transferred.
+
+**Do I need to install something?**
+No. The [browser version](#browser-version) works on a computer and on a phone. The desktop version needs Node.js.
+
+**What happens to my data?**
+The tool always writes a new backup and leaves your original one unchanged. Restoring a backup in Signal normally
+replaces the whole Signal state on that device. See [SECURITY.md](SECURITY.md).
+
+## Kurz auf Deutsch
+
+Mit dem Signal Chat Importer kannst du **WhatsApp-Chats in Signal importieren**: Chat auf dem iPhone exportieren
+(ZIP), lokale Signal-Sicherung öffnen, Chats zuordnen, neue Sicherung in Signal wiederherstellen. Alles läuft auf
+deinem Gerät, nichts wird hochgeladen. Das Projekt ist inoffiziell. Android-Exporte werden derzeit nicht
+unterstützt. Das Wiederherstellen ersetzt normalerweise den gesamten Signal-Stand auf dem Gerät.
 
 ## Sources
 

@@ -58,7 +58,20 @@ fs.writeFileSync(path.join(out, 'importer', 'ui.css'), style[1].trim() + '\n');
 fs.writeFileSync(path.join(out, 'importer', 'ui.js'), script[1].replace('__VERSION__', () => JSON.parse(read('package.json')).version).trim() + '\n');
 fs.writeFileSync(path.join(out, 'importer', 'flags.js'), read('ui', 'flags.js'));
 fs.writeFileSync(path.join(out, 'importer', 'i18n.js'), read('ui', 'i18n.js'));
-const head = html.slice(0, html.indexOf('<style>')).replace('<title>', '<meta name="referrer" content="no-referrer">\n<meta name="description" content="Move WhatsApp and Telegram chats into a local Signal backup. Everything runs in your browser; nothing is uploaded.">\n<title>');
+// Search engines: a telling title and description. The page's own address is only written where the site has a sitemap that names it.
+const sitemap = path.join(root, 'web', 'site', 'sitemap.xml');
+const origin = fs.existsSync(sitemap) ? new URL(fs.readFileSync(sitemap, 'utf8').match(/<loc>([^<]+)<\/loc>/)[1]).origin : null;
+const TITLE = 'Signal Chat Importer - import WhatsApp chats into Signal';
+const ABOUT = 'Import WhatsApp and Telegram chats into a local Signal backup. Everything runs in your browser; nothing is uploaded.';
+const seo = [
+  '<meta name="referrer" content="no-referrer">',
+  `<meta name="description" content="${ABOUT}">`,
+  ...(origin ? [`<link rel="canonical" href="${origin}/importer/">`, `<meta property="og:url" content="${origin}/importer/">`] : []),
+  '<meta property="og:type" content="website">',
+  `<meta property="og:title" content="${TITLE}">`,
+  `<meta property="og:description" content="${ABOUT}">`,
+].join('\n');
+const head = html.slice(0, html.indexOf('<style>')).replace('<title>Signal Chat Importer</title>', () => `${seo}\n<title>${TITLE}</title>`);
 fs.writeFileSync(path.join(out, 'importer', 'index.html'),
   `${head}<link rel="stylesheet" href="ui.css">\n</head>\n<body>${body[1]}` +
   '<script src="app.js"></script>\n<script src="flags.js"></script>\n<script src="i18n.js"></script>\n<script src="ui.js"></script>\n</body>\n</html>\n');
@@ -68,7 +81,8 @@ fs.mkdirSync(path.join(out, 'importer', 'debug'), { recursive: true });
 fs.writeFileSync(path.join(out, 'importer', 'debug', 'index.html'),
   fs.readFileSync(path.join(out, 'importer', 'index.html'), 'utf8')
     .replace('<meta name="referrer"', '<meta name="robots" content="noindex">\n<meta name="referrer"')
-    .replace('<title>Signal Chat Importer</title>', '<title>Signal Chat Importer - debug</title>')
+    .replace(/<title>[^<]*<\/title>/, '<title>Signal Chat Importer - debug</title>')
+    .replace(/<(link rel="canonical"|meta property="og:)[^>]*>\n/g, '')
     .replace('href="ui.css"', 'href="/importer/ui.css"')
     .replace(/<script src="([\w.]+\.js)">/g, '<script src="/importer/$1">'));
 

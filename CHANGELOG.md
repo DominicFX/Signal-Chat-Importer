@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Easier to find: new README title and introduction, a FAQ and a short German section; a descriptive title and description for the importer page, a landing page with a short guide (English and German) and a sitemap.
+- The advice to try it on a test account or test device first is gone (interface in all 11 languages, landing page). The restore hint now states that restoring normally replaces the Signal data on that device.
+
 ## 1.0.1
 
 A test of 1.0.0 on macOS (Apple Silicon, Node 26, invented data) found these. Every fix has a test that fails without it.

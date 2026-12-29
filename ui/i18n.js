@@ -20,7 +20,7 @@
   const T = {};
 
   T.en = {
-    'app.sub': 'Add chats from other messengers to a local Signal backup. Everything stays on this computer. <b>Try it with a test account first.</b>',
+    'app.sub': 'Add chats from other messengers to a local Signal backup. Everything stays on this computer.',
     'step1.title': 'Signal backup',
     'step1.drop': 'Drop your <b>SignalBackups</b> folder here (or a ZIP of it)',
     'step1.folder': 'Backup folder',
@@ -56,7 +56,7 @@
     'step3.newChat': 'new chat',
     'step3.integrity': 'Integrity check: attachments checked {a}, problems {p}. New media files: {m}.',
     'step3.output': 'Output:',
-    'step3.restore': 'Restore the SignalBackups folder from the output folder in Signal (Settings → Backups) – best on a test device first. The original backup was not changed.',
+    'step3.restore': 'Restore the SignalBackups folder from the output folder in Signal (Settings → Backups). Restoring normally replaces the Signal data on that device. The original backup was not changed.',
     "web.intro": "Everything happens in this browser tab: your backup, recovery key and chats are never uploaded anywhere. Reloading or closing the tab erases them. Very large backups need a lot of memory; if your browser runs out, use the desktop version.",
     "web.step1.folder": "Signal backup folder",
     "web.step3.out": "When the import is done, the finished backup is offered as a download.",
@@ -70,7 +70,7 @@
     "step3.doneUnchecked": "The new backup was written. Every new attachment was decrypted again and compared. (Signal's own validation tool is not part of this program.)",
     "web.privInfo": "Everything stays in the memory of this tab. It is wiped when you lock, after the idle time, or when you close the tab.",
     "web.dropWhat": "Please drop a Signal backup folder (or a ZIP of it).",
-    "web.restore": "Unpack the ZIP and restore the SignalBackups folder in Signal (Settings → Backups) – best on a test device first. Your original backup was not changed.",
+    "web.restore": "Unpack the ZIP and restore the SignalBackups folder in Signal (Settings → Backups). Restoring normally replaces the Signal data on that device. Your original backup was not changed.",
     "web.partsLabel": "Download as",
     "web.partOne": "one ZIP file",
     "web.partsOf": "several ZIP files of about {n} MB",
@@ -188,7 +188,7 @@
   };
 
   T.de = {
-    'app.sub': 'Füge Chats aus anderen Messengern zu einem lokalen Signal-Backup hinzu. Alles bleibt auf diesem Computer. <b>Probiere es zuerst mit einem Testkonto aus.</b>',
+    'app.sub': 'Füge Chats aus anderen Messengern zu einem lokalen Signal-Backup hinzu. Alles bleibt auf diesem Computer.',
     'step1.title': 'Signal-Backup',
     'step1.drop': 'Ziehe deinen Ordner <b>SignalBackups</b> hierher (oder eine ZIP-Datei davon)',
     'step1.folder': 'Backup-Ordner',
@@ -224,7 +224,7 @@
     'step3.newChat': 'neuer Chat',
     'step3.integrity': 'Integritätsprüfung: geprüfte Anhänge {a}, Probleme {p}. Neue Mediendateien: {m}.',
     'step3.output': 'Ausgabe:',
-    'step3.restore': 'Stelle den Ordner SignalBackups aus dem Ausgabeordner in Signal wieder her (Einstellungen → Backups) – am besten zuerst auf einem Testgerät. Das ursprüngliche Backup wurde nicht verändert.',
+    'step3.restore': 'Stelle den Ordner SignalBackups aus dem Ausgabeordner in Signal wieder her (Einstellungen → Backups). Das Wiederherstellen ersetzt normalerweise die Signal-Daten auf dem Gerät. Das ursprüngliche Backup wurde nicht verändert.',
     "web.intro": "Alles passiert in diesem Browser-Tab: Backup, Wiederherstellungsschlüssel und Chats werden nirgendwohin hochgeladen. Neu laden oder Schließen des Tabs löscht sie. Sehr große Backups brauchen viel Arbeitsspeicher; wenn er dem Browser ausgeht, nutze die Desktop-Version.",
     "web.step1.folder": "Signal-Backup-Ordner",
     "web.step3.out": "Nach dem Import wird das fertige Backup zum Download angeboten.",
@@ -238,7 +238,7 @@
     "step3.doneUnchecked": "Das neue Backup wurde geschrieben. Jeder neue Anhang wurde erneut entschlüsselt und verglichen. (Signals eigenes Prüfwerkzeug ist nicht Teil dieses Programms.)",
     "web.privInfo": "Alles bleibt im Speicher dieses Tabs. Es wird gelöscht, wenn du sperrst, nach der Leerlaufzeit oder wenn du den Tab schließt.",
     "web.dropWhat": "Bitte lege einen Signal-Backup-Ordner (oder eine ZIP davon) hier ab.",
-    "web.restore": "Entpacke die ZIP und stelle den Ordner SignalBackups in Signal wieder her (Einstellungen → Backups) – am besten zuerst auf einem Testgerät. Dein ursprüngliches Backup wurde nicht verändert.",
+    "web.restore": "Entpacke die ZIP und stelle den Ordner SignalBackups in Signal wieder her (Einstellungen → Backups). Das Wiederherstellen ersetzt normalerweise die Signal-Daten auf dem Gerät. Dein ursprüngliches Backup wurde nicht verändert.",
     "web.partsLabel": "Herunterladen als",
     "web.partOne": "eine ZIP-Datei",
     "web.partsOf": "mehrere ZIP-Dateien mit je etwa {n} MB",
@@ -356,7 +356,7 @@
   };
 
   T.zh = {
-    'app.sub': '将其他通讯软件的聊天记录添加到本地 Signal 备份中。所有内容都保留在这台电脑上。<b>请先用测试账号试用。</b>',
+    'app.sub': '将其他通讯软件的聊天记录添加到本地 Signal 备份中。所有内容都保留在这台电脑上。',
     'step1.title': 'Signal 备份',
     'step1.drop': '将你的 <b>SignalBackups</b> 文件夹拖到这里（或它的 ZIP 压缩包）',
     'step1.folder': '备份文件夹',
@@ -392,7 +392,7 @@
     'step3.newChat': '新聊天',
     'step3.integrity': '完整性检查：已检查附件 {a}，问题 {p}。新媒体文件：{m}。',
     'step3.output': '输出：',
-    'step3.restore': '请在 Signal 中从输出文件夹恢复 SignalBackups 文件夹（设置 → 备份）——最好先在测试设备上操作。原备份未被修改。',
+    'step3.restore': '请在 Signal 中从输出文件夹恢复 SignalBackups 文件夹（设置 → 备份）。恢复通常会替换该设备上的 Signal 数据。原备份未被修改。',
     "web.intro": "一切都在此浏览器标签页中完成：备份、恢复密钥和聊天记录不会上传到任何地方。重新加载或关闭标签页即会清除它们。非常大的备份需要大量内存；如果浏览器内存不足，请使用桌面版。",
     "web.step1.folder": "Signal 备份文件夹",
     "web.step3.out": "导入完成后，将提供完成的备份供下载。",
@@ -406,7 +406,7 @@
     "step3.doneUnchecked": "新备份已写入。每个新附件都已重新解密并比对。（Signal 自带的验证工具不属于本程序。）",
     "web.privInfo": "所有内容只保留在此标签页的内存中。锁定、闲置超时或关闭标签页时都会被清除。",
     "web.dropWhat": "请拖入 Signal 备份文件夹（或其 ZIP）。",
-    "web.restore": "解压 ZIP，并在 Signal 中恢复文件夹 SignalBackups（设置 → 备份）——最好先在测试设备上尝试。你的原始备份没有被更改。",
+    "web.restore": "解压 ZIP，并在 Signal 中恢复文件夹 SignalBackups（设置 → 备份）。恢复通常会替换该设备上的 Signal 数据。你的原始备份没有被更改。",
     "web.partsLabel": "下载为",
     "web.partOne": "一个 ZIP 文件",
     "web.partsOf": "多个 ZIP 文件，每个约 {n} MB",
@@ -524,7 +524,7 @@
   };
 
   T.hi = {
-    'app.sub': 'दूसरे मैसेंजर की चैट को स्थानीय Signal बैकअप में जोड़ें। सब कुछ इसी कंप्यूटर पर रहता है। <b>पहले किसी टेस्ट अकाउंट से आज़माएँ।</b>',
+    'app.sub': 'दूसरे मैसेंजर की चैट को स्थानीय Signal बैकअप में जोड़ें। सब कुछ इसी कंप्यूटर पर रहता है।',
     'step1.title': 'Signal बैकअप',
     'step1.drop': 'अपना <b>SignalBackups</b> फ़ोल्डर यहाँ छोड़ें (या उसकी ZIP फ़ाइल)',
     'step1.folder': 'बैकअप फ़ोल्डर',
@@ -560,7 +560,7 @@
     'step3.newChat': 'नई चैट',
     'step3.integrity': 'अखंडता जाँच: जाँचे गए अटैचमेंट {a}, समस्याएँ {p}। नई मीडिया फ़ाइलें: {m}।',
     'step3.output': 'आउटपुट:',
-    'step3.restore': 'आउटपुट फ़ोल्डर से SignalBackups फ़ोल्डर को Signal में रिस्टोर करें (सेटिंग्स → बैकअप) – बेहतर है पहले किसी टेस्ट डिवाइस पर। मूल बैकअप नहीं बदला गया।',
+    'step3.restore': 'आउटपुट फ़ोल्डर से SignalBackups फ़ोल्डर को Signal में रिस्टोर करें (सेटिंग्स → बैकअप)। रिस्टोर करने पर आम तौर पर उस डिवाइस का Signal डेटा बदल जाता है। मूल बैकअप नहीं बदला गया।',
     "web.intro": "सब कुछ इसी ब्राउज़र टैब में होता है: आपका बैकअप, रिकवरी की और चैट कहीं अपलोड नहीं होते। टैब को रीलोड या बंद करने पर वे मिट जाते हैं। बहुत बड़े बैकअप को बहुत मेमोरी चाहिए; यदि ब्राउज़र की मेमोरी कम पड़े तो डेस्कटॉप संस्करण इस्तेमाल करें।",
     "web.step1.folder": "Signal बैकअप फ़ोल्डर",
     "web.step3.out": "इम्पोर्ट पूरा होने पर तैयार बैकअप डाउनलोड के लिए दिया जाएगा।",
@@ -574,7 +574,7 @@
     "step3.doneUnchecked": "नया बैकअप लिखा गया। हर नए अटैचमेंट को दोबारा डिक्रिप्ट करके मिलाया गया। (Signal का अपना वैलिडेशन टूल इस प्रोग्राम का हिस्सा नहीं है।)",
     "web.privInfo": "सब कुछ इस टैब की मेमोरी में ही रहता है। लॉक करने, निष्क्रिय समय के बाद या टैब बंद करने पर यह मिट जाता है।",
     "web.dropWhat": "कृपया Signal बैकअप फ़ोल्डर (या उसकी ZIP) यहाँ छोड़ें।",
-    "web.restore": "ZIP खोलें और Signal में SignalBackups फ़ोल्डर रिस्टोर करें (सेटिंग्स → बैकअप) – बेहतर है पहले किसी टेस्ट डिवाइस पर। आपका मूल बैकअप नहीं बदला गया।",
+    "web.restore": "ZIP खोलें और Signal में SignalBackups फ़ोल्डर रिस्टोर करें (सेटिंग्स → बैकअप)। रिस्टोर करने पर आम तौर पर उस डिवाइस का Signal डेटा बदल जाता है। आपका मूल बैकअप नहीं बदला गया।",
     "web.partsLabel": "इस रूप में डाउनलोड करें",
     "web.partOne": "एक ZIP फ़ाइल",
     "web.partsOf": "लगभग {n} MB की कई ZIP फ़ाइलें",
@@ -692,7 +692,7 @@
   };
 
   T.es = {
-    'app.sub': 'Añade chats de otros mensajeros a una copia de seguridad local de Signal. Todo permanece en este ordenador. <b>Pruébalo primero con una cuenta de prueba.</b>',
+    'app.sub': 'Añade chats de otros mensajeros a una copia de seguridad local de Signal. Todo permanece en este ordenador.',
     'step1.title': 'Copia de seguridad de Signal',
     'step1.drop': 'Suelta aquí tu carpeta <b>SignalBackups</b> (o un ZIP de ella)',
     'step1.folder': 'Carpeta de la copia',
@@ -728,7 +728,7 @@
     'step3.newChat': 'chat nuevo',
     'step3.integrity': 'Comprobación de integridad: adjuntos comprobados {a}, problemas {p}. Archivos multimedia nuevos: {m}.',
     'step3.output': 'Salida:',
-    'step3.restore': 'Restaura la carpeta SignalBackups de la carpeta de salida en Signal (Ajustes → Copias de seguridad); mejor primero en un dispositivo de prueba. La copia original no se modificó.',
+    'step3.restore': 'Restaura la carpeta SignalBackups de la carpeta de salida en Signal (Ajustes → Copias de seguridad). Restaurar normalmente sustituye los datos de Signal de ese dispositivo. La copia original no se modificó.',
     "web.intro": "Todo ocurre en esta pestaña del navegador: tu copia de seguridad, la clave de recuperación y los chats no se suben a ningún sitio. Al recargar o cerrar la pestaña se borran. Las copias muy grandes necesitan mucha memoria; si al navegador se le acaba, usa la versión de escritorio.",
     "web.step1.folder": "Carpeta de la copia de seguridad de Signal",
     "web.step3.out": "Al terminar la importación, la copia terminada se ofrece para descargar.",
@@ -742,7 +742,7 @@
     "step3.doneUnchecked": "Se escribió la nueva copia. Cada adjunto nuevo se descifró de nuevo y se comparó. (La herramienta de validación propia de Signal no forma parte de este programa.)",
     "web.privInfo": "Todo permanece en la memoria de esta pestaña. Se borra al bloquear, tras el tiempo de inactividad o al cerrar la pestaña.",
     "web.dropWhat": "Suelta aquí una carpeta de copia de seguridad de Signal (o un ZIP de ella).",
-    "web.restore": "Descomprime el ZIP y restaura la carpeta SignalBackups en Signal (Ajustes → Copias de seguridad); mejor primero en un dispositivo de prueba. Tu copia original no se modificó.",
+    "web.restore": "Descomprime el ZIP y restaura la carpeta SignalBackups en Signal (Ajustes → Copias de seguridad). Restaurar normalmente sustituye los datos de Signal de ese dispositivo. Tu copia original no se modificó.",
     "web.partsLabel": "Descargar como",
     "web.partOne": "un archivo ZIP",
     "web.partsOf": "varios archivos ZIP de unos {n} MB",
@@ -860,7 +860,7 @@
   };
 
   T.fr = {
-    'app.sub': "Ajoutez des discussions d'autres messageries à une sauvegarde Signal locale. Tout reste sur cet ordinateur. <b>Essayez d'abord avec un compte de test.</b>",
+    'app.sub': "Ajoutez des discussions d'autres messageries à une sauvegarde Signal locale. Tout reste sur cet ordinateur.",
     'step1.title': 'Sauvegarde Signal',
     'step1.drop': 'Déposez ici votre dossier <b>SignalBackups</b> (ou un ZIP de celui-ci)',
     'step1.folder': 'Dossier de sauvegarde',
@@ -896,7 +896,7 @@
     'step3.newChat': 'nouvelle discussion',
     'step3.integrity': "Contrôle d'intégrité : pièces jointes vérifiées {a}, problèmes {p}. Nouveaux fichiers multimédias : {m}.",
     'step3.output': 'Sortie :',
-    'step3.restore': "Restaurez le dossier SignalBackups du dossier de sortie dans Signal (Réglages → Sauvegardes), de préférence d'abord sur un appareil de test. La sauvegarde d'origine n'a pas été modifiée.",
+    'step3.restore': "Restaurez le dossier SignalBackups du dossier de sortie dans Signal (Réglages → Sauvegardes). La restauration remplace normalement les données Signal de cet appareil. La sauvegarde d'origine n'a pas été modifiée.",
     "web.intro": "Tout se passe dans cet onglet du navigateur : votre sauvegarde, la clé de récupération et les discussions ne sont envoyées nulle part. Recharger ou fermer l'onglet les efface. Les très grosses sauvegardes demandent beaucoup de mémoire ; si le navigateur en manque, utilisez la version de bureau.",
     "web.step1.folder": "Dossier de sauvegarde Signal",
     "web.step3.out": "Une fois l'import terminé, la sauvegarde terminée est proposée en téléchargement.",
@@ -910,7 +910,7 @@
     "step3.doneUnchecked": "La nouvelle sauvegarde a été écrite. Chaque nouvelle pièce jointe a été déchiffrée à nouveau et comparée. (L'outil de validation propre à Signal ne fait pas partie de ce programme.)",
     "web.privInfo": "Tout reste dans la mémoire de cet onglet. Tout est effacé au verrouillage, après le délai d'inactivité ou à la fermeture de l'onglet.",
     "web.dropWhat": "Déposez ici un dossier de sauvegarde Signal (ou son ZIP).",
-    "web.restore": "Décompressez le ZIP et restaurez le dossier SignalBackups dans Signal (Réglages → Sauvegardes) – idéalement d'abord sur un appareil de test. Votre sauvegarde d'origine n'a pas été modifiée.",
+    "web.restore": "Décompressez le ZIP et restaurez le dossier SignalBackups dans Signal (Réglages → Sauvegardes). La restauration remplace normalement les données Signal de cet appareil. Votre sauvegarde d'origine n'a pas été modifiée.",
     "web.partsLabel": "Télécharger en",
     "web.partOne": "un seul fichier ZIP",
     "web.partsOf": "plusieurs fichiers ZIP d’environ {n} Mo",
@@ -1028,7 +1028,7 @@
   };
 
   T.pt = {
-    'app.sub': 'Adicione conversas de outros mensageiros a um backup local do Signal. Tudo permanece neste computador. <b>Experimente primeiro com uma conta de teste.</b>',
+    'app.sub': 'Adicione conversas de outros mensageiros a um backup local do Signal. Tudo permanece neste computador.',
     'step1.title': 'Backup do Signal',
     'step1.drop': 'Solte aqui sua pasta <b>SignalBackups</b> (ou um ZIP dela)',
     'step1.folder': 'Pasta do backup',
@@ -1064,7 +1064,7 @@
     'step3.newChat': 'nova conversa',
     'step3.integrity': 'Verificação de integridade: anexos verificados {a}, problemas {p}. Novos arquivos de mídia: {m}.',
     'step3.output': 'Saída:',
-    'step3.restore': 'Restaure a pasta SignalBackups da pasta de saída no Signal (Configurações → Backups); de preferência primeiro em um aparelho de teste. O backup original não foi alterado.',
+    'step3.restore': 'Restaure a pasta SignalBackups da pasta de saída no Signal (Configurações → Backups). A restauração normalmente substitui os dados do Signal nesse aparelho. O backup original não foi alterado.',
     "web.intro": "Tudo acontece nesta aba do navegador: seu backup, a chave de recuperação e as conversas não são enviados a lugar nenhum. Recarregar ou fechar a aba apaga tudo. Backups muito grandes exigem muita memória; se o navegador ficar sem memória, use a versão para desktop.",
     "web.step1.folder": "Pasta do backup do Signal",
     "web.step3.out": "Ao concluir a importação, o backup pronto é oferecido para download.",
@@ -1078,7 +1078,7 @@
     "step3.doneUnchecked": "O novo backup foi gravado. Cada novo anexo foi descriptografado de novo e comparado. (A ferramenta de validação do próprio Signal não faz parte deste programa.)",
     "web.privInfo": "Tudo fica na memória desta aba. É apagado ao bloquear, após o tempo de inatividade ou ao fechar a aba.",
     "web.dropWhat": "Solte aqui uma pasta de backup do Signal (ou um ZIP dela).",
-    "web.restore": "Descompacte o ZIP e restaure a pasta SignalBackups no Signal (Configurações → Backups) – de preferência primeiro em um dispositivo de teste. Seu backup original não foi alterado.",
+    "web.restore": "Descompacte o ZIP e restaure a pasta SignalBackups no Signal (Configurações → Backups). A restauração normalmente substitui os dados do Signal nesse dispositivo. Seu backup original não foi alterado.",
     "web.partsLabel": "Baixar como",
     "web.partOne": "um arquivo ZIP",
     "web.partsOf": "vários arquivos ZIP de cerca de {n} MB",
@@ -1196,7 +1196,7 @@
   };
 
   T.ru = {
-    'app.sub': 'Добавляйте чаты из других мессенджеров в локальную резервную копию Signal. Всё остаётся на этом компьютере. <b>Сначала попробуйте с тестовым аккаунтом.</b>',
+    'app.sub': 'Добавляйте чаты из других мессенджеров в локальную резервную копию Signal. Всё остаётся на этом компьютере.',
     'step1.title': 'Резервная копия Signal',
     'step1.drop': 'Перетащите сюда папку <b>SignalBackups</b> (или её ZIP-архив)',
     'step1.folder': 'Папка резервной копии',
@@ -1232,7 +1232,7 @@
     'step3.newChat': 'новый чат',
     'step3.integrity': 'Проверка целостности: проверено вложений {a}, проблем {p}. Новых медиафайлов: {m}.',
     'step3.output': 'Результат:',
-    'step3.restore': 'Восстановите папку SignalBackups из папки вывода в Signal (Настройки → Резервные копии) — лучше сначала на тестовом устройстве. Исходная копия не изменена.',
+    'step3.restore': 'Восстановите папку SignalBackups из папки вывода в Signal (Настройки → Резервные копии). Восстановление обычно заменяет данные Signal на этом устройстве. Исходная копия не изменена.',
     "web.intro": "Всё происходит в этой вкладке браузера: резервная копия, ключ восстановления и чаты никуда не отправляются. Перезагрузка или закрытие вкладки стирает их. Очень большим копиям нужно много памяти; если браузеру её не хватит, используйте настольную версию.",
     "web.step1.folder": "Папка резервной копии Signal",
     "web.step3.out": "После импорта готовую копию можно будет скачать.",
@@ -1246,7 +1246,7 @@
     "step3.doneUnchecked": "Новая копия записана. Каждое новое вложение расшифровано заново и сверено. (Собственный инструмент проверки Signal не входит в эту программу.)",
     "web.privInfo": "Всё хранится только в памяти этой вкладки. Данные стираются при блокировке, по истечении времени бездействия или при закрытии вкладки.",
     "web.dropWhat": "Перетащите сюда папку резервной копии Signal (или её ZIP).",
-    "web.restore": "Распакуйте ZIP и восстановите папку SignalBackups в Signal (Настройки → Резервные копии) – лучше сначала на тестовом устройстве. Ваша исходная копия не изменена.",
+    "web.restore": "Распакуйте ZIP и восстановите папку SignalBackups в Signal (Настройки → Резервные копии). Восстановление обычно заменяет данные Signal на этом устройстве. Ваша исходная копия не изменена.",
     "web.partsLabel": "Скачать как",
     "web.partOne": "один ZIP-файл",
     "web.partsOf": "несколько ZIP-файлов по {n} МБ",
@@ -1364,7 +1364,7 @@
   };
 
   T.ar = {
-    'app.sub': 'أضف محادثات من تطبيقات مراسلة أخرى إلى نسخة Signal احتياطية محلية. كل شيء يبقى على هذا الحاسوب. <b>جرّبه أولاً مع حساب اختبار.</b>',
+    'app.sub': 'أضف محادثات من تطبيقات مراسلة أخرى إلى نسخة Signal احتياطية محلية. كل شيء يبقى على هذا الحاسوب.',
     'step1.title': 'نسخة Signal الاحتياطية',
     'step1.drop': 'أفلت مجلد <b>SignalBackups</b> هنا (أو ملف ZIP له)',
     'step1.folder': 'مجلد النسخة الاحتياطية',
@@ -1400,7 +1400,7 @@
     'step3.newChat': 'محادثة جديدة',
     'step3.integrity': 'فحص السلامة: المرفقات المفحوصة {a}، المشكلات {p}. ملفات الوسائط الجديدة: {m}.',
     'step3.output': 'المخرجات:',
-    'step3.restore': 'استرجع مجلد SignalBackups من مجلد الإخراج في Signal (الإعدادات ← النسخ الاحتياطية) – ويُفضَّل أولاً على جهاز اختبار. لم تُعدَّل النسخة الأصلية.',
+    'step3.restore': 'استرجع مجلد SignalBackups من مجلد الإخراج في Signal (الإعدادات ← النسخ الاحتياطية). تستبدل الاستعادة عادةً بيانات Signal على ذلك الجهاز. لم تُعدَّل النسخة الأصلية.',
     "web.intro": "يحدث كل شيء في علامة تبويب المتصفح هذه: لا يُرفع النسخ الاحتياطي ولا مفتاح الاسترداد ولا المحادثات إلى أي مكان. وتؤدي إعادة التحميل أو إغلاق التبويب إلى محوها. تحتاج النسخ الكبيرة جدًا إلى ذاكرة كبيرة؛ وإذا نفدت ذاكرة المتصفح فاستخدم نسخة سطح المكتب.",
     "web.step1.folder": "مجلد النسخة الاحتياطية لـ Signal",
     "web.step3.out": "عند انتهاء الاستيراد تُعرض النسخة الجاهزة للتنزيل.",
@@ -1414,7 +1414,7 @@
     "step3.doneUnchecked": "كُتبت النسخة الجديدة. فُكّ تشفير كل مرفق جديد من جديد وقورن. (أداة التحقق الخاصة بـ Signal ليست جزءاً من هذا البرنامج.)",
     "web.privInfo": "يبقى كل شيء في ذاكرة هذا التبويب فقط، ويُمحى عند القفل أو بعد مدة الخمول أو عند إغلاق التبويب.",
     "web.dropWhat": "أسقط هنا مجلد نسخة Signal الاحتياطية (أو ملف ZIP منه).",
-    "web.restore": "فُكّ ضغط ملف ZIP واسترجع المجلد SignalBackups في Signal (الإعدادات ← النسخ الاحتياطية) – ويفضّل أولاً على جهاز تجريبي. لم تتغيّر نسختك الأصلية.",
+    "web.restore": "فُكّ ضغط ملف ZIP واسترجع المجلد SignalBackups في Signal (الإعدادات ← النسخ الاحتياطية). تستبدل الاستعادة عادةً بيانات Signal على ذلك الجهاز. لم تتغيّر نسختك الأصلية.",
     "web.partsLabel": "تنزيل على شكل",
     "web.partOne": "ملف ZIP واحد",
     "web.partsOf": "عدة ملفات ZIP بحجم {n} ميغابايت تقريبًا لكل منها",
@@ -1532,7 +1532,7 @@
   };
 
   T.bn = {
-    'app.sub': 'অন্য মেসেঞ্জারের চ্যাট একটি লোকাল Signal ব্যাকআপে যোগ করুন। সবকিছু এই কম্পিউটারেই থাকে। <b>আগে একটি টেস্ট অ্যাকাউন্ট দিয়ে চেষ্টা করুন।</b>',
+    'app.sub': 'অন্য মেসেঞ্জারের চ্যাট একটি লোকাল Signal ব্যাকআপে যোগ করুন। সবকিছু এই কম্পিউটারেই থাকে।',
     'step1.title': 'Signal ব্যাকআপ',
     'step1.drop': 'আপনার <b>SignalBackups</b> ফোল্ডারটি (বা তার ZIP) এখানে ছেড়ে দিন',
     'step1.folder': 'ব্যাকআপ ফোল্ডার',
@@ -1568,7 +1568,7 @@
     'step3.newChat': 'নতুন চ্যাট',
     'step3.integrity': 'অখণ্ডতা যাচাই: যাচাই করা সংযুক্তি {a}, সমস্যা {p}। নতুন মিডিয়া ফাইল: {m}।',
     'step3.output': 'আউটপুট:',
-    'step3.restore': 'আউটপুট ফোল্ডার থেকে SignalBackups ফোল্ডারটি Signal-এ রিস্টোর করুন (সেটিংস → ব্যাকআপ) – আগে একটি টেস্ট ডিভাইসে করাই ভালো। মূল ব্যাকআপ বদলানো হয়নি।',
+    'step3.restore': 'আউটপুট ফোল্ডার থেকে SignalBackups ফোল্ডারটি Signal-এ রিস্টোর করুন (সেটিংস → ব্যাকআপ)। রিস্টোর করলে সাধারণত ওই ডিভাইসের Signal ডেটা প্রতিস্থাপিত হয়। মূল ব্যাকআপ বদলানো হয়নি।',
     "web.intro": "সবকিছু এই ব্রাউজার ট্যাবেই হয়: আপনার ব্যাকআপ, রিকভারি কি এবং চ্যাট কোথাও আপলোড হয় না। ট্যাব রিলোড বা বন্ধ করলে সেগুলো মুছে যায়। খুব বড় ব্যাকআপে অনেক মেমরি লাগে; ব্রাউজারের মেমরি শেষ হলে ডেস্কটপ সংস্করণ ব্যবহার করুন।",
     "web.step1.folder": "Signal ব্যাকআপ ফোল্ডার",
     "web.step3.out": "ইমপোর্ট শেষ হলে তৈরি ব্যাকআপ ডাউনলোডের জন্য দেওয়া হবে।",
@@ -1582,7 +1582,7 @@
     "step3.doneUnchecked": "নতুন ব্যাকআপ লেখা হয়েছে। প্রতিটি নতুন সংযুক্তি আবার ডিক্রিপ্ট করে মিলিয়ে দেখা হয়েছে। (Signal-এর নিজস্ব যাচাই টুল এই প্রোগ্রামের অংশ নয়।)",
     "web.privInfo": "সবকিছু শুধু এই ট্যাবের মেমরিতে থাকে। লক করলে, নিষ্ক্রিয় সময় পার হলে বা ট্যাব বন্ধ করলে তা মুছে যায়।",
     "web.dropWhat": "অনুগ্রহ করে Signal ব্যাকআপ ফোল্ডার (বা তার ZIP) এখানে ছাড়ুন।",
-    "web.restore": "ZIP খুলুন এবং Signal-এ SignalBackups ফোল্ডারটি রিস্টোর করুন (সেটিংস → ব্যাকআপ) – আগে একটি টেস্ট ডিভাইসে করাই ভালো। আপনার মূল ব্যাকআপ বদলানো হয়নি।",
+    "web.restore": "ZIP খুলুন এবং Signal-এ SignalBackups ফোল্ডারটি রিস্টোর করুন (সেটিংস → ব্যাকআপ)। রিস্টোর করলে সাধারণত ওই ডিভাইসের Signal ডেটা প্রতিস্থাপিত হয়। আপনার মূল ব্যাকআপ বদলানো হয়নি।",
     "web.partsLabel": "এভাবে ডাউনলোড করুন",
     "web.partOne": "একটি ZIP ফাইল",
     "web.partsOf": "প্রায় {n} MB-এর একাধিক ZIP ফাইল",
@@ -1700,7 +1700,7 @@
   };
 
   T.ur = {
-    'app.sub': 'دوسرے میسنجرز کی چیٹس کو مقامی Signal بیک اپ میں شامل کریں۔ سب کچھ اسی کمپیوٹر پر رہتا ہے۔ <b>پہلے کسی ٹیسٹ اکاؤنٹ سے آزمائیں۔</b>',
+    'app.sub': 'دوسرے میسنجرز کی چیٹس کو مقامی Signal بیک اپ میں شامل کریں۔ سب کچھ اسی کمپیوٹر پر رہتا ہے۔',
     'step1.title': 'Signal بیک اپ',
     'step1.drop': 'اپنا <b>SignalBackups</b> فولڈر (یا اس کی ZIP) یہاں چھوڑیں',
     'step1.folder': 'بیک اپ فولڈر',
@@ -1736,7 +1736,7 @@
     'step3.newChat': 'نئی چیٹ',
     'step3.integrity': 'سالمیت کی جانچ: جانچے گئے اٹیچمنٹس {a}، مسائل {p}۔ نئی میڈیا فائلیں: {m}۔',
     'step3.output': 'آؤٹ پٹ:',
-    'step3.restore': 'آؤٹ پٹ فولڈر سے SignalBackups فولڈر کو Signal میں بحال کریں (ترتیبات ← بیک اپس) – بہتر ہے پہلے کسی ٹیسٹ ڈیوائس پر۔ اصل بیک اپ تبدیل نہیں کیا گیا۔',
+    'step3.restore': 'آؤٹ پٹ فولڈر سے SignalBackups فولڈر کو Signal میں بحال کریں (ترتیبات ← بیک اپس)۔ بحالی عموماً اس ڈیوائس کا Signal ڈیٹا بدل دیتی ہے۔ اصل بیک اپ تبدیل نہیں کیا گیا۔',
     "web.intro": "سب کچھ اسی براؤزر ٹیب میں ہوتا ہے: آپ کا بیک اپ، ریکوری کی اور چیٹس کہیں اپ لوڈ نہیں ہوتے۔ ٹیب ری لوڈ یا بند کرنے سے وہ مٹ جاتے ہیں۔ بہت بڑے بیک اپس کو بہت میموری درکار ہوتی ہے؛ اگر براؤزر کی میموری ختم ہو جائے تو ڈیسک ٹاپ ورژن استعمال کریں۔",
     "web.step1.folder": "Signal بیک اپ فولڈر",
     "web.step3.out": "امپورٹ مکمل ہونے پر تیار بیک اپ ڈاؤن لوڈ کے لیے پیش کیا جائے گا۔",
@@ -1750,7 +1750,7 @@
     "step3.doneUnchecked": "نیا بیک اپ لکھ دیا گیا۔ ہر نئی اٹیچمنٹ کو دوبارہ ڈی کرپٹ کر کے ملایا گیا۔ (Signal کا اپنا جانچ ٹول اس پروگرام کا حصہ نہیں ہے۔)",
     "web.privInfo": "سب کچھ صرف اس ٹیب کی میموری میں رہتا ہے۔ لاک کرنے، غیر فعال وقت گزرنے یا ٹیب بند کرنے پر مٹ جاتا ہے۔",
     "web.dropWhat": "براہِ کرم Signal بیک اپ فولڈر (یا اس کی ZIP) یہاں چھوڑیں۔",
-    "web.restore": "ZIP کھولیں اور Signal میں SignalBackups فولڈر بحال کریں (سیٹنگز ← بیک اپس) – بہتر ہے پہلے کسی ٹیسٹ ڈیوائس پر۔ آپ کا اصل بیک اپ تبدیل نہیں ہوا۔",
+    "web.restore": "ZIP کھولیں اور Signal میں SignalBackups فولڈر بحال کریں (سیٹنگز ← بیک اپس)۔ بحالی عموماً اس ڈیوائس کا Signal ڈیٹا بدل دیتی ہے۔ آپ کا اصل بیک اپ تبدیل نہیں ہوا۔",
     "web.partsLabel": "اس شکل میں ڈاؤن لوڈ کریں",
     "web.partOne": "ایک ZIP فائل",
     "web.partsOf": "تقریباً {n} MB کی کئی ZIP فائلیں",

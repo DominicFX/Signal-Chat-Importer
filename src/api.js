@@ -9,6 +9,7 @@ import { workDirKind } from './media.js';
 import { ZipFS } from './zipfs.js';
 import { inspectBackup, runJobs, prepareExport } from './pipeline.js';
 import { describeExport } from './exports.js';
+import { describeForReport } from './report.js';
 import { suggestTarget, suggestGroup, suggestMembers, suggestMerges } from './matching.js';
 import { SOURCES } from './sources/index.js';
 import { UserError, checkTimeZone } from './errors.js';
@@ -206,6 +207,18 @@ export function createApi({ pickPath = null, prefsPath = null, idleMinutes = nul
         }
       }
       return { added, failed };
+    },
+    /** The developer report: how the chosen files are built, without their content (see report.js). */
+    async '/api/devreport'({ paths }) {
+      const lines = [];
+      for (const p of (Array.isArray(paths) ? paths : []).slice(0, 10)) {
+        try {
+          const upload = typeof p === 'string' && p.startsWith('upload:');
+          if (upload && !uploads.has(p)) throw new UserError('exportRemoved');
+          lines.push(...await describeForReport(upload ? uploads.get(p) : path.basename(fullPath(p)), upload ? { zipSource: scratch.source(p.slice(7)) } : fullPath(p)), '');
+        } catch (e) { lines.push(`export: could not be described (${e.code ?? e.name})`, ''); }
+      }
+      return { lines };
     },
     async '/api/exports/remove'({ id }) {
       const e = exports.get(String(id));

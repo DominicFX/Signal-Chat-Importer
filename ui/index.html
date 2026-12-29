@@ -94,7 +94,8 @@
   @keyframes r { to { transform:rotate(360deg); } }
   footer { color:var(--mute); font-size:12px; margin-top:24px; }
   #rmList { max-height:45vh; overflow:auto; }
-  #dbgText { width:100%; box-sizing:border-box; min-height:260px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize:vertical; white-space:pre; overflow:auto; }
+  #repWhat { width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; resize:vertical; }
+  #dbgText, #repText { width:100%; box-sizing:border-box; min-height:260px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize:vertical; white-space:pre; overflow:auto; }
 </style>
 </head>
 <body>
@@ -228,6 +229,20 @@
     <div id="gMsg"></div>
   </section>
 
+  <section class="card" id="rep">
+    <details id="repBox"><summary><b data-i18n="rep.title"></b></summary>
+      <p class="small" data-i18n="rep.intro"></p>
+      <label for="repFiles" data-i18n="rep.files"></label><input type="file" id="repFiles" multiple>
+      <label for="repWhat" data-i18n="rep.what"></label><textarea id="repWhat" rows="3" dir="auto"></textarea>
+      <div class="row" style="margin-top:10px"><button class="primary" id="repMake" type="button" data-i18n="rep.make"></button><span id="repMsg" class="small" role="status"></span></div>
+      <div id="repOut" hidden>
+        <textarea id="repText" readonly spellcheck="false" dir="ltr" aria-label="Developer report"></textarea>
+        <div class="row"><button id="repCopy" type="button" data-i18n="rep.copy"></button><button id="repSave" type="button" data-i18n="rep.save"></button></div>
+        <p class="small"><a href="https://github.com/DominicFX/Signal-Chat-Importer/issues/new?template=report.yml" target="_blank" rel="noopener noreferrer" data-i18n="rep.issue"></a><br><span data-i18n="rep.public"></span></p>
+      </div>
+    </details>
+  </section>
+
   <section class="card" id="dbg" hidden>
     <h2>Debug report</h2>
     <p class="small">What the program knows about a problem, with file names, chat names and phone numbers replaced. It holds no message text, no
@@ -327,8 +342,9 @@ function dbgReport() {
 }
 function paintDbg() {
   const sec = $('dbg'); if (!sec || !WEB) return;
-  sec.hidden = !(DEBUG || DBG.errors || DBG.prev?.length);
+  sec.hidden = !DEBUG;
   if (!sec.hidden) $('dbgText').value = dbgReport();
+  else if ((DBG.errors || DBG.prev?.some((l) => /ERROR/.test(l))) && !DBG.pointed) { DBG.pointed = true; openReport(); } // something failed: show the way to report it
 }
 if (WEB) {
   try { const p = JSON.parse(sessionStorage.getItem(DBG_KEY) || 'null'); if (Array.isArray(p) && p.length) DBG.prev = p.map(String); sessionStorage.removeItem(DBG_KEY); } catch { /* ignore */ }
@@ -360,6 +376,45 @@ if (WEB) {
   };
   dbgLog(`page loaded${DEBUG ? ' (debug page)' : ''}`);
 }
+
+// ---------- developer report: everything needed to fix a problem or to support a new export, without any content ----------
+function openReport() { const b = $('repBox'); if (b) b.open = true; }
+/** File and folder names, and home folders, never leave in a report. */
+const scrub = (text) => redact(text).replace(/(\/(Users|home)\/|[A-Za-z]:\\Users\\)[^\s/\\:]+/g, '<home>');
+async function makeReport() {
+  $('repMake').disabled = true; $('repMsg').textContent = t('rep.working');
+  try {
+    const paths = [...(S.tried ?? [])];
+    for (const f of $('repFiles').files) {
+      const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-requested-with': 'sci' }, body: f });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error); paths.push(j.path);
+    }
+    let lines = [];
+    try { lines = (await api('/api/devreport', { paths })).lines; } catch (e) { lines = [`could not describe the exports: ${e.code ?? e.message}`]; }
+    const samples = !!$('dbgSamples')?.checked; // the debug page can add real sample lines to its log: they have no place here
+    const program = dbgReport();
+    $('repText').value = [
+      `Signal Chat Importer ${/^\d/.test(VERSION) ? 'v' + VERSION : ''} - developer report`,
+      'For the maintainer: give this file to your developer or coding assistant. It shows how the chosen files are built, not what they say.',
+      '', '--- What happened (written by the person) ---', scrub($('repWhat').value.trim() || '(nothing)'),
+      '', '--- Exports ---', ...(paths.length ? lines : ['(no file was chosen)']),
+      '--- Program, device and log ---', scrub(samples ? program.split('--- Log of this page load ---')[0] : program),
+    ].join('\n');
+    $('repOut').hidden = false; $('repMsg').textContent = '';
+  } catch (e) { $('repMsg').textContent = errText(e); }
+  $('repMake').disabled = false;
+}
+$('repMake').onclick = makeReport;
+$('repCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('repText').value); } catch { $('repText').focus(); $('repText').select(); document.execCommand?.('copy'); }
+  $('repMsg').textContent = t('rep.copied');
+};
+$('repSave').onclick = () => {
+  const url = URL.createObjectURL(new Blob([$('repText').value], { type: 'text/plain' }));
+  const a = document.createElement('a'); a.href = url; a.download = `signal-chat-importer-report-${new Date().toISOString().slice(0, 10)}.txt`; a.hidden = true;
+  document.body.append(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
+  $('repMsg').textContent = t('rep.saved');
+};
 
 async function api(path, body) {
   const quiet = path === '/api/status' || path === '/api/ping';
@@ -626,6 +681,7 @@ $('eAddDir').onclick = async () => { try { const r = await api('/api/pick', { ki
 async function addExports(paths, count) {
   box($('eMsg'), () => note('ok', count ? t('step2.readingN', { n: count }) : t('step2.reading')));
   try {
+    S.tried = [...new Set([...(S.tried ?? []), ...paths])].slice(-8); // the developer report describes them
     const r = await api('/api/exports/add', { paths, tz: S.tz });
     dbgLog(`exports: ${r.added.length} added, ${r.failed.length} failed${r.failed.length ? ' (' + r.failed.map((f) => f.code ?? 'error').join(', ') + ')' : ''}`);
     for (const v of r.added) {
@@ -633,9 +689,14 @@ async function addExports(paths, count) {
       if (!it.needsPassword) { applyDefault(it); linkSameChat(it); }
       S.items.push(it);
     }
-    box($('eMsg'), r.failed.length ? () => note('bad', r.failed.map((f) => `${f.path}: ${errText(f)}`).join('\n')) : null);
+    box($('eMsg'), r.failed.length ? () => h('div', {}, note('bad', r.failed.map((f) => `${f.path}: ${errText(f)}`).join('\n')), reportButton()) : null);
     render(); schedulePlan();
   } catch (e) { box($('eMsg'), () => note('bad', errText(e))); }
+}
+function reportButton() {
+  const b = h('button', { type: 'button', class: 'link' }, t('rep.fromError'));
+  b.onclick = () => { openReport(); $('rep').scrollIntoView({ behavior: 'smooth' }); };
+  return b;
 }
 /** Pick the starting choice: a suggested existing chat if there is one, otherwise a new chat. */
 function applyDefault(it) {

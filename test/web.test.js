@@ -820,3 +820,36 @@ test('browser version: an old copy of the worker file from the browser\'s memory
     assert.ok(!/NOT the same/.test(report));
   } finally { await browser.close(); await srv.close(); }
 });
+
+test('developer report on the normal page: a file the program does not know becomes a report without its content, with no network', { skip: !playwright && 'Playwright is not installed', timeout: 180_000 }, async () => {
+  const tmp = mkTmp('sci-web-rep-');
+  const site = path.join(tmp, 'site');
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { env: { ...process.env, WEB_OUT: site }, stdio: 'pipe' });
+  const file = path.join(tmp, 'WhatsApp Chat mit Zebulon.txt'); // the Android way of writing lines, which is not read yet
+  fs.writeFileSync(file, '12.03.24, 14:06 - Zebulon: Kartoffelsalat\n12.03.24, 14:07 - Gartenzwerg: hunter2\n');
+  const srv = await serveSite(site);
+  const browser = await playwright.chromium.launch();
+  try {
+    const ctx = await browser.newContext({ locale: 'de-DE', viewport: { width: 390, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'] });
+    const page = await ctx.newPage();
+    const external = [], problems = [];
+    page.on('request', (r) => { if (!r.url().startsWith(srv.url) && !/^(blob|data):/.test(r.url())) external.push(r.url()); });
+    page.on('pageerror', (e) => problems.push(e.message));
+    await page.goto(`${srv.url}/importer/`); await page.waitForSelector('#langFlag svg');
+    await page.click('#repBox > summary');
+    await page.setInputFiles('#repFiles', file);
+    await page.fill('#repWhat', 'Export vom Android-Telefon wird nicht erkannt');
+    await page.click('#repMake');
+    await page.waitForSelector('#repText', { state: 'visible', timeout: 60_000 });
+    const report = await page.inputValue('#repText');
+    for (const word of ['Zebulon', 'Kartoffelsalat', 'Gartenzwerg', 'hunter2']) assert.ok(!report.includes(word), `the report holds "${word}":\n${report}`);
+    assert.match(report, /developer report/); assert.match(report, /Export vom Android-Telefon/);
+    assert.match(report, /99\.99\.99, 99:99 - /); assert.match(report, /recognized by the program: no/); assert.match(report, /Browser: .*Chrom/);
+    await page.click('#repCopy');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), report);
+    assert.match(await page.getAttribute('a[data-i18n="rep.issue"]', 'href'), /issues\/new\?template=report\.yml$/);
+    assert.equal(await page.locator('#dbg').isHidden(), true, 'the debug card stays on the debug page');
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
+    assert.deepEqual(external, []); assert.deepEqual(problems, []);
+  } finally { await browser.close(); await srv.close(); }
+});

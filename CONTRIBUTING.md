@@ -1,3 +1,18 @@
+# Report a problem or an export that is not supported
+
+No programming needed:
+
+1. Open the importer and, at the bottom, **"Export not recognized, or something not working?"**.
+2. Choose the file that fails (ZIP, TXT, HTML, JSON ...), say in one or two sentences what you expected, and press **Create report**.
+3. Open a GitHub issue with the button below the report, or save it as a file and send it to the maintainer.
+
+The report describes how the files are built, not what they say: file types and sizes, the shape of file names and lines (unknown words
+become `a`, digits `9`, senders are not written), tag and class names of HTML, key names of JSON, repeated system markers such as
+"<Media omitted>", warnings, and the program's log. Read it before you post it - GitHub issues are public. Never attach a chat export.
+
+**For maintainers:** the report is one text file made to be handed to a developer or a coding assistant as it is. The format of a new
+export is under "Exports"; `src/report.js` says what each part is.
+
 # Adding a chat source
 
 By contributing you agree that your contribution is licensed under the MIT license of this project (see `LICENSE`).

@@ -61,8 +61,8 @@ fs.writeFileSync(path.join(out, 'importer', 'i18n.js'), read('ui', 'i18n.js'));
 // Search engines: a telling title and description. The page's own address is only written where the site has a sitemap that names it.
 const sitemap = path.join(root, 'web', 'site', 'sitemap.xml');
 const origin = fs.existsSync(sitemap) ? new URL(fs.readFileSync(sitemap, 'utf8').match(/<loc>([^<]+)<\/loc>/)[1]).origin : null;
-const TITLE = 'Signal Chat Importer - import WhatsApp chats into Signal';
-const ABOUT = 'Import WhatsApp and Telegram chats into a local Signal backup. Everything runs in your browser; nothing is uploaded.';
+const TITLE = 'Signal Chat Importer - import chats from WhatsApp and Telegram into Signal';
+const ABOUT = 'Import chats from WhatsApp, Telegram and other messengers into a local Signal backup. Everything runs in your browser; nothing is uploaded.';
 const seo = [
   '<meta name="referrer" content="no-referrer">',
   `<meta name="description" content="${ABOUT}">`,
